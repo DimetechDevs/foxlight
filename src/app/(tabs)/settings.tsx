@@ -52,8 +52,8 @@ export default function SettingsScreen() {
       <View style={styles.card}>
         <Text style={styles.label}>Server</Text>
         <Text style={styles.hint}>
-          Where the app gets anime and streams from. Use the website from anywhere, or your own PC running the Kitsune server
-          (npm run dev / docker) when on the same Wi-Fi.
+          Where the app gets anime and streams from. Server 1 works from anywhere; Home PC works when your phone is on the
+          same Wi-Fi as your PC.
         </Text>
         <View style={{ flexDirection: 'row', gap: space.sm }}>
           {SERVER_PRESETS.map((p) => (
