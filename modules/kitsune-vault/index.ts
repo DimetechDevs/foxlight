@@ -1,0 +1,39 @@
+import { NativeModule, requireNativeModule } from 'expo-modules-core';
+
+export interface DownloadSegmentOptions {
+  url: string;
+  /** file:// URI of the destination */
+  dest: string;
+  /** Our AES-128 key/IV (hex). Omit both to store the file as-is. */
+  keyHex?: string;
+  ivHex?: string;
+  /** Source stream's own AES-128 key/IV (hex), when the provider encrypts its segments. */
+  sourceKeyHex?: string;
+  sourceIvHex?: string;
+  /** For EXT-X-BYTERANGE playlists */
+  rangeStart?: number;
+  rangeLength?: number;
+}
+
+type Events = {
+  /** A button on the download notification was tapped */
+  onDownloadAction(event: { action: 'pause' }): void;
+};
+
+declare class KitsuneVaultModule extends NativeModule<Events> {
+  /** Downloads and (optionally) re-encrypts one segment. Resolves with bytes written. */
+  downloadSegment(options: DownloadSegmentOptions): Promise<number>;
+  /** Shows/updates the ongoing download notification (starts the foreground service). progress -1 = indeterminate */
+  updateDownloadNotification(title: string, text: string, progress: number, subText: string | null): void;
+  /** Removes it; optionally posts a "finished" notification. */
+  stopDownloadNotification(doneTitle: string | null, doneText: string | null): void;
+}
+
+export default requireNativeModule<KitsuneVaultModule>('KitsuneVault');
+
+/** Error codes from native: ERR_HTTP_<status> or ERR_VAULT_IO */
+export function httpStatusOf(error: unknown): number | null {
+  const code = (error as { code?: string })?.code ?? '';
+  const m = /^ERR_HTTP_(\d{3})$/.exec(code);
+  return m ? Number(m[1]) : null;
+}

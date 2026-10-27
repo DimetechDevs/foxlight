@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+  <application>
+    <!-- Keeps the app process alive while downloads run, and shows their progress -->
+    <service
+      android:name="expo.modules.kitsunevault.DownloadService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
+    <receiver
+      android:name="expo.modules.kitsunevault.DownloadActionReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

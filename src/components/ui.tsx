@@ -1,0 +1,123 @@
+import { ReactNode } from 'react';
+import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+
+import { Icon, IconName } from '@/components/icon';
+import { colors, radius, space } from '@/lib/theme';
+
+export function Loading({ label }: { label?: string }) {
+  return (
+    <View style={styles.center}>
+      <ActivityIndicator color={colors.accent} size="large" />
+      {label ? <Text style={styles.muted}>{label}</Text> : null}
+    </View>
+  );
+}
+
+export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <View style={styles.center}>
+      <Icon name="cloud-offline-outline" size={36} color={colors.muted} />
+      <Text style={[styles.muted, { textAlign: 'center' }]}>{message}</Text>
+      {onRetry ? <Button label="Try again" icon="refresh" onPress={onRetry} variant="ghost" /> : null}
+    </View>
+  );
+}
+
+export function Empty({ icon, title, hint }: { icon: IconName; title: string; hint?: string }) {
+  return (
+    <View style={styles.center}>
+      <Icon name={icon} size={40} color={colors.border} />
+      <Text style={styles.title}>{title}</Text>
+      {hint ? <Text style={[styles.muted, { textAlign: 'center' }]}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+export function Button({
+  label,
+  icon,
+  onPress,
+  variant = 'primary',
+  disabled,
+  style,
+}: {
+  label: string;
+  icon?: IconName;
+  onPress: () => void;
+  variant?: 'primary' | 'ghost';
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const primary = variant === 'primary';
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [
+        styles.button,
+        primary ? { backgroundColor: colors.accent } : { backgroundColor: colors.surfaceAlt },
+        (pressed || disabled) && { opacity: 0.6 },
+        style,
+      ]}>
+      {icon ? <Icon name={icon} size={18} color={primary ? '#111' : colors.text} /> : null}
+      <Text style={[styles.buttonText, { color: primary ? '#111' : colors.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function Chip({ label, active, onPress }: { label: string; active?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 6, bottom: 6 }}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!active }}
+      style={[styles.chip, active && { backgroundColor: colors.accentSoft, borderColor: colors.accent }]}>
+      <Text style={[styles.chipText, active && { color: colors.accent }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+  return (
+    <View style={styles.sectionRow}>
+      <Text style={styles.section}>{children}</Text>
+      {right}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xl },
+  muted: { color: colors.muted, fontSize: 14 },
+  title: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+    height: 44,
+    borderRadius: radius.md,
+  },
+  buttonText: { fontSize: 15, fontWeight: '700' },
+  chip: {
+    paddingHorizontal: space.md,
+    height: 36,
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  chipText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  sectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.lg,
+    marginTop: space.xl,
+    marginBottom: space.md,
+  },
+  section: { color: colors.text, fontSize: 18, fontWeight: '700' },
+});

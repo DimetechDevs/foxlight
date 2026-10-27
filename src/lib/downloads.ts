@@ -1,0 +1,771 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
+import { Directory, File, Paths } from 'expo-file-system';
+import * as Network from 'expo-network';
+import * as SecureStore from 'expo-secure-store';
+import { PermissionsAndroid, Platform } from 'react-native';
+import { useSyncExternalStore } from 'react';
+
+import Vault, { httpStatusOf } from '../../modules/kitsune-vault';
+
+import { candidateProviders, fetchEpisodes, fetchWatch, WatchData } from './api';
+import {
+  exactVariant,
+  isMasterPlaylist,
+  MediaPlaylist,
+  parseMaster,
+  parseMedia,
+  pickAudio,
+  pickVariant,
+  qualityOf,
+  sequenceIv,
+} from './hls';
+import { AudioPref } from './settings';
+
+// Downloads live in the app's private storage, encrypted with AES-128 (one random key per
+// episode, kept in the Android Keystore via SecureStore). The key is written to a cache file
+// only while that episode is playing, so the files at rest can't be played outside the app.
+
+export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'done' | 'error';
+
+export interface DownloadEntry {
+  id: string;
+  animeId: number;
+  animeTitle: string;
+  cover: string;
+  coverFile?: string;
+  episode: number;
+  episodeTitle: string;
+  audio: AudioPref;
+  provider?: string;
+  quality?: number;
+  status: DownloadStatus;
+  error?: string;
+  done: number;
+  total: number;
+  bytes: number;
+  createdAt: number;
+  completedAt?: number;
+  intro?: { start: number; end: number };
+  outro?: { start: number; end: number };
+  subtitles: { label: string; file: string }[];
+}
+
+interface Piece {
+  file: string; // relative to the episode directory
+  url: string;
+  encrypt: boolean;
+  iv?: string;
+  sourceKeyHex?: string;
+  sourceIvHex?: string;
+  range?: { start: number; length: number };
+}
+
+interface Plan {
+  provider: string;
+  quality: number;
+  pieces: Piece[];
+}
+
+interface Config {
+  serverUrl: string;
+  quality: number;
+  wifiOnly: boolean;
+  connections: number;
+}
+
+const STORE_KEY = 'kitsune:downloads';
+const MIN_FREE_BYTES = 600 * 1024 * 1024;
+
+let entries: Record<string, DownloadEntry> = {};
+let config: Config = { serverUrl: '', quality: 720, wifiOnly: false, connections: 6 };
+let blocked: null | 'wifi' | 'offline' = null;
+let active: { id: string; stop: 'pause' | 'delete' | null } | null = null;
+const listeners = new Set<() => void>();
+
+/** Runtime-only info about the running download (never persisted). */
+export interface LiveDownload {
+  id: string;
+  phase: 'preparing' | 'downloading';
+  /** bytes per second over the last few seconds */
+  speed: number;
+  /** seconds left, when it can be estimated */
+  eta: number | null;
+}
+let live: LiveDownload | null = null;
+
+type Snapshot = { entries: Record<string, DownloadEntry>; blocked: null | 'wifi' | 'offline'; live: LiveDownload | null };
+let snapshot: Snapshot = { entries, blocked, live };
+
+// ---------- store ----------
+
+function emit(persist = true) {
+  snapshot = { entries, blocked, live };
+  listeners.forEach((l) => l());
+  if (persist) AsyncStorage.setItem(STORE_KEY, JSON.stringify(entries)).catch(() => {});
+}
+
+function patch(id: string, p: Partial<DownloadEntry>, persist = true) {
+  if (!entries[id]) return;
+  entries = { ...entries, [id]: { ...entries[id], ...p } };
+  emit(persist);
+}
+
+export function useDownloads<T>(select: (s: Snapshot) => T): T {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => select(snapshot),
+  );
+}
+
+export const downloadId = (animeId: number, episode: number, audio: AudioPref) => `${animeId}_${episode}_${audio}`;
+
+export function getDownload(id: string): DownloadEntry | undefined {
+  return entries[id];
+}
+
+// ---------- files & keys ----------
+
+const root = () => new Directory(Paths.document, 'downloads');
+const episodeDir = (id: string) => new Directory(Paths.document, 'downloads', id);
+const keyFile = (id: string) => new File(Paths.cache, 'vault', `${id}.key`);
+const secureKeyName = (id: string) => `kitsune_dl_${id}`;
+
+const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16)));
+
+async function ensureKey(id: string) {
+  const existing = await SecureStore.getItemAsync(secureKeyName(id));
+  if (existing) return existing;
+  const key = toHex(Crypto.getRandomBytes(16));
+  await SecureStore.setItemAsync(secureKeyName(id), key);
+  return key;
+}
+
+function ensureDir(dir: Directory) {
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+}
+
+// ---------- lifecycle ----------
+
+export async function initDownloads() {
+  try {
+    const raw = await AsyncStorage.getItem(STORE_KEY);
+    if (raw) entries = JSON.parse(raw);
+  } catch {}
+  for (const e of Object.values(entries)) {
+    // Interrupted by an app restart: put back in the queue
+    if (e.status === 'downloading') entries[e.id] = { ...e, status: 'queued' };
+    // Repair downloads marked finished while pieces are missing (older pause bug, deleted files)
+    if (e.status === 'done') {
+      const plan = readPlan(episodeDir(e.id));
+      const missing = plan ? missingPieces(episodeDir(e.id), plan) : 1;
+      if (missing) {
+        entries[e.id] = { ...e, status: 'paused', done: plan ? plan.pieces.length - missing : 0, total: plan?.pieces.length ?? 0 };
+      }
+    }
+  }
+  // Keys only exist on disk during playback; clear any left behind by a crash
+  try {
+    const vault = new Directory(Paths.cache, 'vault');
+    if (vault.exists) vault.delete();
+  } catch {}
+  emit();
+
+  Network.addNetworkStateListener(() => pump());
+  Vault.addListener('onDownloadAction', ({ action }) => {
+    if (action === 'pause' && active) pauseDownload(active.id);
+  });
+  pump();
+}
+
+export function configureDownloads(next: Config) {
+  const changed = next.wifiOnly !== config.wifiOnly || next.serverUrl !== config.serverUrl;
+  config = next;
+  if (changed) pump();
+}
+
+// ---------- public actions ----------
+
+export function enqueueDownload(input: {
+  animeId: number;
+  animeTitle: string;
+  cover: string;
+  episode: number;
+  episodeTitle: string;
+  audio: AudioPref;
+  provider?: string;
+  /** Requested quality (720 = 720p); the server list is searched for exactly this */
+  quality: number;
+}) {
+  const id = downloadId(input.animeId, input.episode, input.audio);
+  const existing = entries[id];
+  if (existing && existing.status !== 'error') return id;
+  entries = {
+    ...entries,
+    [id]: {
+      ...input,
+      id,
+      status: 'queued',
+      done: 0,
+      total: 0,
+      bytes: 0,
+      createdAt: Date.now(),
+      subtitles: [],
+    },
+  };
+  emit();
+  requestNotificationPermission();
+  pump();
+  return id;
+}
+
+let askedNotificationPermission = false;
+/** Android 13+ needs permission to show the progress notification; ask once, on first download. */
+function requestNotificationPermission() {
+  if (askedNotificationPermission || Platform.OS !== 'android' || Platform.Version < 33) return;
+  askedNotificationPermission = true;
+  PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => {});
+}
+
+export function pauseDownload(id: string) {
+  if (active?.id === id) active.stop = 'pause';
+  patch(id, { status: 'paused' });
+}
+
+export function resumeDownload(id: string) {
+  // Paused a moment ago and still winding down: just cancel the pause
+  if (active?.id === id && active.stop === 'pause') {
+    active.stop = null;
+    patch(id, { status: 'downloading', error: undefined });
+    return;
+  }
+  patch(id, { status: 'queued', error: undefined });
+  pump();
+}
+
+/** Permanently removes the files and the key. */
+export async function deleteDownload(id: string) {
+  if (active?.id === id) active.stop = 'delete';
+  const { [id]: removed, ...rest } = entries;
+  entries = rest;
+  emit();
+  try {
+    const dir = episodeDir(id);
+    if (dir.exists) dir.delete();
+  } catch {}
+  await SecureStore.deleteItemAsync(secureKeyName(id)).catch(() => {});
+  if (removed && !Object.values(entries).some((e) => e.animeId === removed.animeId)) {
+    try {
+      const cover = new File(Paths.document, 'downloads', '_covers', `${removed.animeId}.jpg`);
+      if (cover.exists) cover.delete();
+    } catch {}
+  }
+  pump();
+}
+
+// ---------- offline playback ----------
+
+/** Writes the episode key where the player can read it; call releaseOfflinePlayback when done. */
+export async function prepareOfflinePlayback(id: string): Promise<WatchData | null> {
+  const entry = entries[id];
+  if (!entry || entry.status !== 'done') return null;
+  const master = new File(episodeDir(id), 'master.m3u8');
+  if (!master.exists) return null;
+  const key = await SecureStore.getItemAsync(secureKeyName(id));
+  if (!key) return null;
+  const kf = keyFile(id);
+  ensureDir(kf.parentDirectory);
+  kf.write(fromHex(key));
+  return {
+    provider: 'downloaded',
+    streamUrl: master.uri,
+    isHls: true,
+    subtitles: entry.subtitles.map((s) => ({
+      label: s.label,
+      url: new File(episodeDir(id), s.file).uri,
+      isDefault: false,
+    })),
+    intro: entry.intro ?? { start: 0, end: 0 },
+    outro: entry.outro ?? { start: 0, end: 0 },
+  };
+}
+
+export function releaseOfflinePlayback(id: string) {
+  try {
+    const kf = keyFile(id);
+    if (kf.exists) kf.delete();
+  } catch {}
+}
+
+export function storageUsed() {
+  try {
+    const dir = root();
+    return dir.exists ? (dir.size ?? 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// ---------- queue ----------
+
+async function pump() {
+  if (active || !config.serverUrl) return;
+  const next = Object.values(entries)
+    .filter((e) => e.status === 'queued')
+    .sort((a, b) => a.createdAt - b.createdAt)[0];
+
+  const net = await Network.getNetworkStateAsync().catch(() => null);
+  const offline = net?.isConnected === false;
+  const wifiBlocked = config.wifiOnly && net?.type !== Network.NetworkStateType.WIFI;
+  const nextBlocked = !next ? null : offline ? 'offline' : wifiBlocked ? 'wifi' : null;
+  if (nextBlocked !== blocked) {
+    blocked = nextBlocked;
+    emit(false);
+  }
+  if (!next || blocked || active) {
+    if (!active) finishNotification();
+    return;
+  }
+
+  active = { id: next.id, stop: null };
+  const run = active;
+  setLive({ id: next.id, phase: 'preparing', speed: 0, eta: null });
+  try {
+    await runDownload(next.id, run);
+    if (entries[next.id]?.status === 'done') completedThisSession.push(entries[next.id]);
+  } catch (e: any) {
+    if (entries[next.id] && !run.stop) patch(next.id, { status: 'error', error: e?.message || 'Download failed' });
+  } finally {
+    active = null;
+    setLive(null);
+    pump();
+  }
+}
+
+// ---------- live progress & notification ----------
+
+let completedThisSession: DownloadEntry[] = [];
+let lastNotified = 0;
+
+function setLive(next: LiveDownload | null) {
+  live = next;
+  emit(false);
+  updateNotification(true);
+}
+
+export function formatSpeed(bytesPerSecond: number) {
+  if (bytesPerSecond >= 1024 * 1024) return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+  return `${Math.round(bytesPerSecond / 1024)} KB/s`;
+}
+
+export function formatEta(seconds: number) {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s left`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min left`;
+  return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m left`;
+}
+
+/** At most once a second, except for phase changes. */
+function updateNotification(force = false) {
+  if (!live) return;
+  const now = Date.now();
+  if (!force && now - lastNotified < 1000) return;
+  lastNotified = now;
+  const e = entries[live.id];
+  if (!e) return;
+  const queued = Object.values(entries).filter((x) => x.status === 'queued' && x.id !== e.id).length;
+  const pct = e.total > 0 ? Math.floor((e.done / e.total) * 100) : 0;
+  const text =
+    live.phase === 'preparing'
+      ? 'Preparing…'
+      : [`${pct}%`, live.speed > 0 ? formatSpeed(live.speed) : null, live.eta != null ? formatEta(live.eta) : null]
+          .filter(Boolean)
+          .join(' · ');
+  try {
+    Vault.updateDownloadNotification(
+      `${e.animeTitle} · Episode ${e.episode}`,
+      text,
+      live.phase === 'preparing' ? -1 : pct,
+      queued ? `${queued} more queued` : null,
+    );
+  } catch {}
+}
+
+function finishNotification() {
+  const done = completedThisSession;
+  completedThisSession = [];
+  try {
+    if (done.length === 1) Vault.stopDownloadNotification('Download complete', `${done[0].animeTitle} · Episode ${done[0].episode}`);
+    else if (done.length > 1) Vault.stopDownloadNotification('Downloads complete', `${done.length} episodes ready to watch offline`);
+    else Vault.stopDownloadNotification(null, null);
+  } catch {}
+}
+
+class Stopped extends Error {}
+
+async function runDownload(id: string, run: { stop: 'pause' | 'delete' | null }) {
+  if (Paths.availableDiskSpace < MIN_FREE_BYTES) throw new Error('Not enough free storage');
+  patch(id, { status: 'downloading', error: undefined });
+
+  const dir = episodeDir(id);
+  ensureDir(dir);
+  const key = await ensureKey(id);
+
+  let plan = readPlan(dir);
+  if (!plan) {
+    plan = await buildPlan(id, dir);
+    if (run.stop) throw new Stopped();
+    writePlan(dir, plan);
+  }
+  patch(id, { total: plan.pieces.length, provider: plan.provider, quality: plan.quality });
+
+  let refreshed = false;
+  for (;;) {
+    try {
+      await fetchPieces(id, dir, plan, key, run);
+      break;
+    } catch (e) {
+      const status = httpStatusOf(e);
+      // Stream links expire; ask the server for fresh ones once, then continue where we left off
+      if (!refreshed && status && [401, 403, 404, 410].includes(status)) {
+        refreshed = true;
+        const fresh = await buildPlan(id, dir, plan.provider, plan.quality);
+        if (fresh.pieces.length !== plan.pieces.length || fresh.provider !== plan.provider) {
+          wipePieces(dir); // different encode: start this episode over
+        }
+        plan = fresh;
+        writePlan(dir, plan);
+        patch(id, { total: plan.pieces.length });
+        continue;
+      }
+      throw e;
+    }
+  }
+
+  if (run.stop) throw new Stopped();
+  // Never call a download finished unless every piece is really on disk
+  const missing = missingPieces(dir, plan);
+  if (missing) throw new Error(`${missing} pieces failed to download`);
+
+  patch(id, {
+    status: 'done',
+    completedAt: Date.now(),
+    done: plan.pieces.length,
+    bytes: dir.size ?? entries[id]?.bytes ?? 0,
+  });
+}
+
+async function fetchPieces(
+  id: string,
+  dir: Directory,
+  plan: Plan,
+  key: string,
+  run: { stop: 'pause' | 'delete' | null },
+) {
+  let done = plan.pieces.filter((p) => new File(dir, p.file).exists).length;
+  let bytes = entries[id]?.bytes ?? 0;
+  patch(id, { done });
+
+  const queue = plan.pieces.filter((p) => !new File(dir, p.file).exists);
+  let failure: unknown = null;
+  // Rolling window of (time, bytes) for the speed readout
+  const samples: { t: number; bytes: number }[] = [{ t: Date.now(), bytes }];
+  setLive({ id, phase: 'downloading', speed: 0, eta: null });
+
+  // Workers never throw: they drain until done, stopped or failed, so that when this function
+  // returns no native download is still writing in the background
+  const worker = async () => {
+    while (queue.length && !failure && !run.stop) {
+      const piece = queue.shift()!;
+      const dest = new File(dir, piece.file);
+      ensureDir(dest.parentDirectory);
+      try {
+        // Await first, then add: `bytes += await …` reads `bytes` before the await,
+        // so parallel workers would overwrite each other's totals
+        const written = await withRetry(() =>
+          Vault.downloadSegment({
+            url: piece.url,
+            dest: dest.uri,
+            keyHex: piece.encrypt ? key : undefined,
+            ivHex: piece.encrypt ? piece.iv : undefined,
+            sourceKeyHex: piece.sourceKeyHex,
+            sourceIvHex: piece.sourceIvHex,
+            rangeStart: piece.range?.start,
+            rangeLength: piece.range?.length,
+          }),
+        );
+        bytes += written;
+        done++;
+        const now = Date.now();
+        samples.push({ t: now, bytes });
+        while (samples.length > 2 && now - samples[0].t > 8000) samples.shift();
+        const first = samples[0];
+        const speed = now > first.t ? ((bytes - first.bytes) * 1000) / (now - first.t) : 0;
+        const avgPiece = done > 0 ? bytes / done : 0;
+        const eta = speed > 0 && avgPiece > 0 ? ((plan.pieces.length - done) * avgPiece) / speed : null;
+        live = { id, phase: 'downloading', speed, eta };
+        // Progress is cheap to show but not worth persisting on every segment
+        patch(id, { done, bytes }, done % 10 === 0);
+        updateNotification();
+      } catch (e) {
+        failure = e;
+      }
+    }
+  };
+
+  // Read per run, so a changed setting applies from the next episode (or resume)
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(12, config.connections)) }, worker));
+  patch(id, { done, bytes });
+  if (run.stop) throw new Stopped();
+  if (failure) throw failure;
+}
+
+function missingPieces(dir: Directory, plan: Plan) {
+  return plan.pieces.filter((p) => !new File(dir, p.file).exists).length;
+}
+
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  const delays = [2000, 5000, 10000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const status = httpStatusOf(e);
+      // HTTP errors other than 5xx/429 won't fix themselves by retrying
+      const retryable = status === null || status >= 500 || status === 429;
+      if (!retryable || attempt >= delays.length) throw e;
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
+  }
+}
+
+// ---------- planning ----------
+
+function readPlan(dir: Directory): Plan | null {
+  try {
+    const f = new File(dir, 'plan.json');
+    return f.exists ? JSON.parse(f.textSync()) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePlan(dir: Directory, plan: Plan) {
+  new File(dir, 'plan.json').write(JSON.stringify(plan));
+}
+
+function wipePieces(dir: Directory) {
+  for (const sub of ['v', 'a']) {
+    try {
+      const d = new Directory(dir, sub);
+      if (d.exists) d.delete();
+    } catch {}
+  }
+}
+
+async function fetchText(url: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Playlist request failed (${res.status})`);
+  return res.text();
+}
+
+/** Downloads a small file (e.g. a source key) via native code and returns its bytes as hex. */
+async function fetchHex(url: string, dir: Directory) {
+  const tmp = new File(dir, `tmp-${Date.now()}.bin`);
+  await Vault.downloadSegment({ url, dest: tmp.uri });
+  const hex = toHex(await tmp.bytes());
+  tmp.delete();
+  return hex;
+}
+
+async function buildPlan(id: string, dir: Directory, preferred?: string, fixedQuality?: number): Promise<Plan> {
+  const entry = entries[id];
+  if (!entry) throw new Stopped();
+  const base = config.serverUrl;
+
+  const { episodes } = await fetchEpisodes(base, entry.animeId);
+  const row = episodes.find((e) => e.number === entry.episode);
+  if (!row) throw new Error('Episode is no longer listed');
+  const providers = candidateProviders(row, entry.audio, preferred ?? entry.provider);
+  if (!providers.length) throw new Error(`No ${entry.audio} source for this episode`);
+
+  const quality = fixedQuality ?? entry.quality ?? config.quality;
+  let lastError: unknown = new Error('No downloadable server found');
+  // First every server for exactly the chosen quality, then the nearest lower one as a fallback.
+  // MP4-only servers are skipped: an encrypted MP4 can't be decrypted by the player on the fly.
+  for (const exact of [true, false]) {
+    for (const provider of providers) {
+      try {
+        const watch = await fetchWatch(base, provider, row[entry.audio][provider]);
+        if (!watch.isHls) throw new Error('Not an HLS stream');
+        const plan = await planFromWatch(id, dir, watch, quality, exact);
+        await saveExtras(id, dir, watch);
+        return plan;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function planFromWatch(
+  id: string,
+  dir: Directory,
+  watch: WatchData,
+  targetHeight: number,
+  exact: boolean,
+): Promise<Plan> {
+  const keyUri = keyFile(id).uri;
+  const masterText = await fetchText(watch.streamUrl);
+
+  let videoUrl = watch.streamUrl;
+  let videoText = masterText;
+  let audioUrl: string | undefined;
+  let quality = 0;
+  let codecs: string | undefined;
+  let bandwidth = 0;
+
+  if (isMasterPlaylist(masterText)) {
+    const { variants, audio } = parseMaster(masterText, watch.streamUrl);
+    const variant = exact ? exactVariant(variants, targetHeight) : pickVariant(variants, targetHeight);
+    if (!variant) throw new Error(`No ${targetHeight}p on this server`);
+    quality = variant.height ? qualityOf(variant.height) : 0;
+    codecs = variant.codecs;
+    bandwidth = variant.bandwidth;
+    videoUrl = variant.uri;
+    videoText = await fetchText(videoUrl);
+    const wanted = entries[id].audio;
+    const audioTrack = variant.audioGroup ? pickAudio(audio, variant.audioGroup, wanted) : undefined;
+    // Some servers label a Japanese-only stream as "dub"; don't save that as a dub
+    if (wanted === 'dub' && audioTrack && /^(ja|jp|jpn)/.test(audioTrack.language)) {
+      throw new Error('This server has no English audio');
+    }
+    audioUrl = audioTrack?.uri;
+  } else if (exact) {
+    throw new Error('This server does not say which quality it is');
+  }
+
+  const video = parseMedia(videoText, videoUrl);
+  const audio = audioUrl ? parseMedia(await fetchText(audioUrl), audioUrl) : undefined;
+  if (!video.segments.length) throw new Error('Empty playlist');
+
+  const sourceKeys = new Map<string, string>();
+  const pieces: Piece[] = [];
+  const addTrack = async (track: MediaPlaylist, prefix: 'v' | 'a') => {
+    const ext = track.map ? 'm4s' : 'ts';
+    if (track.map) {
+      const mk = track.map.key;
+      pieces.push({
+        file: `${prefix}/init.mp4`,
+        url: track.map.uri,
+        encrypt: false, // codec setup only, no media; kept outside the key so the player can read it
+        sourceKeyHex: mk ? await sourceKey(mk.uri) : undefined,
+        sourceIvHex: mk ? (mk.iv ?? sequenceIv(0)) : undefined,
+        range: track.map.byteRange,
+      });
+    }
+    track.segments.forEach((seg, i) => {
+      pieces.push({
+        file: `${prefix}/${String(i).padStart(5, '0')}.${ext}`,
+        url: seg.uri,
+        encrypt: true,
+        iv: sequenceIv(i),
+        sourceKeyHex: seg.key ? `@${seg.key.uri}` : undefined, // resolved below
+        sourceIvHex: seg.key ? (seg.key.iv ?? sequenceIv(seg.sequence)) : undefined,
+        range: seg.byteRange,
+      });
+    });
+    new File(dir, prefix === 'v' ? 'video.m3u8' : 'audio.m3u8').write(localPlaylist(track, prefix, keyUri));
+  };
+
+  const sourceKey = async (uri: string) => {
+    if (!sourceKeys.has(uri)) sourceKeys.set(uri, await fetchHex(uri, dir));
+    return sourceKeys.get(uri)!;
+  };
+
+  await addTrack(video, 'v');
+  if (audio) await addTrack(audio, 'a');
+  for (const p of pieces) {
+    if (p.sourceKeyHex?.startsWith('@')) p.sourceKeyHex = await sourceKey(p.sourceKeyHex.slice(1));
+  }
+
+  // Local master playlist ties the (optional) separate audio track to the video
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:6'];
+  if (audio) {
+    lines.push('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"');
+  }
+  const attrs = [`BANDWIDTH=${bandwidth || 1_000_000}`];
+  if (codecs) attrs.push(`CODECS="${codecs}"`);
+  if (audio) attrs.push('AUDIO="aud"');
+  lines.push(`#EXT-X-STREAM-INF:${attrs.join(',')}`, 'video.m3u8');
+  new File(dir, 'master.m3u8').write(lines.join('\n') + '\n');
+
+  // A playlist can load while its video pieces are unreachable; check one before committing
+  // to this server, so a broken one fails over to the next instead of failing the download
+  const sample = pieces.find((p) => p.encrypt) ?? pieces[0];
+  const probe = new File(dir, `probe-${Date.now()}.bin`);
+  try {
+    await Vault.downloadSegment({
+      url: sample.url,
+      dest: probe.uri,
+      rangeStart: sample.range?.start,
+      rangeLength: sample.range?.length,
+    });
+  } finally {
+    if (probe.exists) probe.delete();
+  }
+
+  return { provider: watch.provider, quality, pieces };
+}
+
+function localPlaylist(track: MediaPlaylist, prefix: string, keyUri: string) {
+  const ext = track.map ? 'm4s' : 'ts';
+  const out = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:6',
+    `#EXT-X-TARGETDURATION:${Math.ceil(track.targetDuration)}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+  ];
+  // Init section first and unencrypted; everything after the KEY tag is AES-128 with our key
+  if (track.map) out.push(`#EXT-X-MAP:URI="${prefix}/init.mp4"`);
+  out.push(`#EXT-X-KEY:METHOD=AES-128,URI="${keyUri}"`);
+  track.segments.forEach((seg, i) => {
+    if (seg.discontinuity) out.push('#EXT-X-DISCONTINUITY');
+    out.push(`#EXTINF:${seg.duration.toFixed(3)},`, `${prefix}/${String(i).padStart(5, '0')}.${ext}`);
+  });
+  out.push('#EXT-X-ENDLIST');
+  return out.join('\n') + '\n';
+}
+
+/** Subtitles, skip times and the cover, so the episode is fully usable offline. */
+async function saveExtras(id: string, dir: Directory, watch: WatchData) {
+  const subsDir = new Directory(dir, 'subs');
+  ensureDir(subsDir);
+  const subtitles: DownloadEntry['subtitles'] = [];
+  for (const [i, sub] of watch.subtitles.entries()) {
+    try {
+      const text = await fetchText(sub.url);
+      const file = `subs/${i}.txt`;
+      new File(dir, file).write(text);
+      subtitles.push({ label: sub.label, file });
+    } catch {}
+  }
+
+  const entry = entries[id];
+  let coverFile = entry?.coverFile;
+  if (entry && !coverFile && entry.cover) {
+    try {
+      const covers = new Directory(Paths.document, 'downloads', '_covers');
+      ensureDir(covers);
+      const f = new File(covers, `${entry.animeId}.jpg`);
+      if (!f.exists) await File.downloadFileAsync(entry.cover, f);
+      coverFile = f.uri;
+    } catch {}
+  }
+  patch(id, { subtitles, intro: watch.intro, outro: watch.outro, coverFile });
+}
