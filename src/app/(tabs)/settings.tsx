@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Paths } from 'expo-file-system';
-import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { Children, Fragment, ReactNode, useMemo, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
@@ -12,6 +11,7 @@ import { Icon, IconName } from '@/components/icon';
 import { showToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import { checkServer } from '@/lib/api';
+import { installedVersion, isNewer, openUpdateSite, useUpdateCheck } from '@/lib/updates';
 import { DEVELOPER } from '@/lib/developer';
 import { storageUsed, useDownloads } from '@/lib/downloads';
 import { clearHistory } from '@/lib/library';
@@ -67,6 +67,7 @@ export default function SettingsScreen() {
   const { settings, update } = useSettings();
   const queryClient = useQueryClient();
   const status = useServerStatus(settings.serverUrl);
+  const appUpdate = useUpdateCheck();
   const [sheet, setSheet] = useState<SheetKind | null>(null);
 
   // The saved address is never put back into an editable field; changing it means typing a new one
@@ -320,7 +321,33 @@ export default function SettingsScreen() {
               onPress={() => Linking.openURL(link.url).catch(() => showToast('Could not open that link'))}
             />
           ))}
-          <SettingRow icon="info" tint={TINT.about} title="Version" value={`v${Constants.expoConfig?.version ?? '?'}`} />
+          <SettingRow
+            icon="arrow-down-circle-outline"
+            tint={appUpdate.available ? colors.accent : TINT.about}
+            title="Version"
+            value={`v${installedVersion}`}
+            subtitle={
+              appUpdate.isFetching
+                ? 'Checking for updates…'
+                : appUpdate.available
+                  ? `v${appUpdate.latest} is available · tap to get it`
+                  : appUpdate.isError
+                    ? "Couldn't check for updates · tap to try again"
+                    : 'Up to date'
+            }
+            external={appUpdate.available}
+            onPress={() => {
+              if (appUpdate.available) {
+                openUpdateSite().catch(() => showToast('Could not open the download page'));
+                return;
+              }
+              appUpdate.refetch().then((r) => {
+                if (r.isError) showToast("Couldn't reach the download page");
+                else if (r.data && isNewer(r.data.version, installedVersion)) showToast(`v${r.data.version} is available`);
+                else showToast("You're on the latest version");
+              });
+            }}
+          />
         </Section>
       </ScrollView>
       {/* Keeps scrolled rows from running under the status bar */}

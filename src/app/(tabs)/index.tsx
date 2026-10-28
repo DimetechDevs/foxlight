@@ -12,6 +12,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ContinueShelf, useRecentHistory } from '@/components/continue-watching';
 import { HeroSkeleton, ShelfSkeleton, useDelayed } from '@/components/skeleton';
 import { Button, ErrorBox, SectionTitle } from '@/components/ui';
+import { UpdateBanner } from '@/components/update-banner';
 import { ListKind, Media, titleOf, useList, useSpotlight } from '@/lib/api';
 import { colors, radius, shadow, space } from '@/lib/theme';
 
@@ -103,6 +104,7 @@ function Hero({ items, topInset }: { items: Media[]; topInset: number }) {
   return (
     <View>
       <TodayHeader topInset={topInset} />
+      <UpdateBanner />
       <FlatList
         horizontal
         data={slides}
