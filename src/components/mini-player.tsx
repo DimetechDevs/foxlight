@@ -7,7 +7,7 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSprin
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { Icon, IconName } from '@/components/icon';
+import { PlayerIcon, PlayerIconName } from '@/components/player-icon';
 import { TAB_BAR_HEIGHT } from '@/components/tab-bar';
 import { getPlayback, playback, usePlayback } from '@/lib/playback';
 import { colors, radius, space } from '@/lib/theme';
@@ -192,7 +192,7 @@ function MiniWindow({ player }: { player: VideoPlayer }) {
             {controls || fatal ? (
               <View style={styles.overlay} pointerEvents="box-none">
                 <View style={styles.row}>
-                  <MiniButton icon="arrow-expand" label="Open full screen" onPress={expand} />
+                  <MiniButton icon="expand" label="Open full screen" onPress={expand} />
                   <Text style={styles.title} numberOfLines={1}>
                     {fatal ? 'Playback failed' : title}
                   </Text>
@@ -232,14 +232,14 @@ function MiniButton({
   onPress,
   size = 20,
 }: {
-  icon: IconName;
+  icon: PlayerIconName;
   label: string;
   onPress: () => void;
   size?: number;
 }) {
   return (
     <Pressable onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={label} style={styles.button}>
-      <Icon name={icon} size={size} color="#fff" />
+      <PlayerIcon name={icon} size={size} color="#fff" />
     </Pressable>
   );
 }

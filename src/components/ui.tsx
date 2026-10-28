@@ -44,23 +44,25 @@ export function Button({
   label: string;
   icon?: IconName;
   onPress: () => void;
-  variant?: 'primary' | 'ghost';
+  variant?: 'primary' | 'ghost' | 'danger';
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const primary = variant === 'primary';
+  const danger = variant === 'danger';
+  const fg = primary ? '#111' : danger ? '#fff' : colors.text;
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
         styles.button,
-        primary ? { backgroundColor: colors.accent } : { backgroundColor: colors.surfaceAlt },
+        { backgroundColor: primary ? colors.accent : danger ? colors.danger : colors.surfaceAlt },
         (pressed || disabled) && { opacity: 0.6 },
         style,
       ]}>
-      {icon ? <Icon name={icon} size={18} color={primary ? '#111' : colors.text} /> : null}
-      <Text style={[styles.buttonText, { color: primary ? '#111' : colors.text }]}>{label}</Text>
+      {icon ? <Icon name={icon} size={18} color={fg} /> : null}
+      <Text style={[styles.buttonText, { color: fg }]}>{label}</Text>
     </Pressable>
   );
 }

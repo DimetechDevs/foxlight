@@ -29,6 +29,13 @@ declare class KitsuneVaultModule extends NativeModule<Events> {
   updateDownloadNotification(title: string, text: string, progress: number, subText: string | null): void;
   /** Removes it; optionally posts a "finished" notification. */
   stopDownloadNotification(doneTitle: string | null, doneText: string | null): void;
+  /** Media volume, 0–1 */
+  getVolume(): number;
+  setVolume(level: number): void;
+  /** This window's brightness, 0–1 (falls back to the system brightness) */
+  getBrightness(): number;
+  /** Sets this window's brightness; a negative level hands control back to the system */
+  setBrightness(level: number): Promise<void>;
 }
 
 export default requireNativeModule<KitsuneVaultModule>('KitsuneVault');

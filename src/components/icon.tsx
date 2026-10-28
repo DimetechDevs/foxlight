@@ -14,6 +14,9 @@ import { FolderOpenIcon } from 'phosphor-react-native/src/icons/FolderOpen';
 import { FolderSimpleIcon } from 'phosphor-react-native/src/icons/FolderSimple';
 import { CheckIcon } from 'phosphor-react-native/src/icons/Check';
 import { CheckCircleIcon } from 'phosphor-react-native/src/icons/CheckCircle';
+import { CircleIcon } from 'phosphor-react-native/src/icons/Circle';
+import { ListChecksIcon } from 'phosphor-react-native/src/icons/ListChecks';
+import { MinusCircleIcon } from 'phosphor-react-native/src/icons/MinusCircle';
 import { ClockIcon } from 'phosphor-react-native/src/icons/Clock';
 import { ClosedCaptioningIcon } from 'phosphor-react-native/src/icons/ClosedCaptioning';
 import { CloudArrowDownIcon } from 'phosphor-react-native/src/icons/CloudArrowDown';
@@ -93,6 +96,9 @@ const ICONS = {
   'folder-open': [FolderOpenIcon, 'fill'],
   check: [CheckIcon, 'bold'],
   'checkmark-circle': [CheckCircleIcon, 'fill'],
+  circle: [CircleIcon, 'regular'],
+  'minus-circle': [MinusCircleIcon, 'fill'],
+  select: [ListChecksIcon, 'bold'],
   'alert-circle-outline': [WarningCircleIcon, 'duotone'],
   refresh: [ArrowClockwiseIcon, 'bold'],
   'trash-outline': [TrashIcon, 'bold'],

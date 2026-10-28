@@ -3,12 +3,14 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 import { QueryClient } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import * as Font from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { MiniPlayer } from '@/components/mini-player';
+import { playerIconFont } from '@/components/player-icon';
 import { ToastHost } from '@/components/toast';
 import { loadSearchState } from '@/lib/browse';
 import { configureDownloads, initDownloads } from '@/lib/downloads';
@@ -62,7 +64,7 @@ function RootStack() {
   const { ready, settings } = useSettings();
 
   useEffect(() => {
-    if (ready) Promise.all([loadLibrary(), loadSearchState()]).finally(() => SplashScreen.hideAsync());
+    if (ready) Promise.all([loadLibrary(), loadSearchState(), Font.loadAsync(playerIconFont).catch(() => {})]).finally(() => SplashScreen.hideAsync());
   }, [ready]);
 
   // The download queue lives outside React; hand it the settings it needs

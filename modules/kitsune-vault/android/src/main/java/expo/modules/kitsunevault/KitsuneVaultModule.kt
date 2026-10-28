@@ -1,7 +1,12 @@
 package expo.modules.kitsunevault
 
+import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings
+import android.view.WindowManager
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -56,6 +61,42 @@ class KitsuneVaultModule : Module() {
     Function("stopDownloadNotification") { doneTitle: String?, doneText: String? ->
       DownloadNotifications.stop(context, doneTitle, doneText)
     }
+
+    // ---- Player swipe gestures: media volume and this window's brightness (0–1) ----
+
+    Function("getVolume") {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+      if (max > 0) audio.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble() / max else 0.0
+    }
+
+    // No flags: the player draws its own level indicator instead of the system slider
+    Function("setVolume") { level: Double ->
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+      val index = Math.round(level.coerceIn(0.0, 1.0) * max).toInt()
+      runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0) }
+    }
+
+    // The window's own override, else the system brightness the screen is using now
+    Function("getBrightness") {
+      val own = appContext.currentActivity?.window?.attributes?.screenBrightness ?: -1f
+      if (own >= 0f) {
+        own.toDouble()
+      } else {
+        val system = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrDefault(128)
+        (system / 255.0).coerceIn(0.0, 1.0)
+      }
+    }
+
+    // Only this app's window changes (no permission needed); a negative level returns to the system setting
+    AsyncFunction("setBrightness") { level: Double ->
+      val window = appContext.currentActivity?.window ?: return@AsyncFunction
+      val attrs = window.attributes
+      attrs.screenBrightness =
+        if (level < 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level.coerceIn(0.01, 1.0).toFloat()
+      window.attributes = attrs
+    }.runOnQueue(Queues.MAIN)
   }
 
   private fun downloadSegment(options: Map<String, Any?>): Double {

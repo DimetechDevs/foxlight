@@ -7,7 +7,8 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   FadeIn,
   FadeOut,
@@ -20,13 +21,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Icon, IconName } from '@/components/icon';
+import { PlayerIcon, PlayerIconName } from '@/components/player-icon';
 import { SideSheet } from '@/components/side-sheet';
 import { Button } from '@/components/ui';
 import { getPlayback, playback, usePlayback } from '@/lib/playback';
 import { AudioPref, useSettings } from '@/lib/settings';
 import { formatTime } from '@/lib/subtitles';
 import { colors, radius, space } from '@/lib/theme';
+import Vault from '../../modules/kitsune-vault';
 
 type Params = { id: string; ep: string; audio?: AudioPref; provider?: string };
 
@@ -59,6 +61,8 @@ export default function WatchScreen() {
     return () => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
       NavigationBar.setVisibilityAsync('visible').catch(() => {});
+      // Brightness set by swiping only applies while watching
+      Vault.setBrightness(-1).catch(() => {});
     };
   }, []);
 
@@ -145,6 +149,35 @@ function FullPlayer() {
     tap.current = { t: now, side, timer };
   };
 
+  // ---- Vertical swipes: left half = brightness, right half = volume ----
+  const { width, height } = useWindowDimensions();
+  const [level, setLevel] = useState<{ kind: 'brightness' | 'volume'; value: number } | null>(null);
+  const swipe = useRef<{ kind: 'brightness' | 'volume'; base: number }>({ kind: 'volume', base: 0 });
+  const levelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const pan = usePanGesture({
+    enabled: !locked,
+    runOnJS: true,
+    activeOffsetY: [-12, 12], // vertical drags only; taps and double-taps still reach the layer below
+    failOffsetX: [-24, 24],
+    onActivate: (e) => {
+      const kind = e.x < width / 2 ? 'brightness' : 'volume';
+      swipe.current = { kind, base: kind === 'brightness' ? Vault.getBrightness() : Vault.getVolume() };
+      if (levelTimer.current) clearTimeout(levelTimer.current);
+    },
+    onUpdate: (e) => {
+      const { kind, base } = swipe.current;
+      // Dragging across ~60% of the screen height covers the whole range
+      const value = Math.min(1, Math.max(0, base - e.translationY / (height * 0.6)));
+      if (kind === 'brightness') Vault.setBrightness(value).catch(() => {});
+      else Vault.setVolume(value);
+      setLevel({ kind, value });
+    },
+    onDeactivate: () => {
+      levelTimer.current = setTimeout(() => setLevel(null), 700);
+    },
+  });
+
   const inIntro =
     !!watch && watch.intro.end > watch.intro.start && time >= watch.intro.start && time < watch.intro.end - 1;
 
@@ -166,11 +199,13 @@ function FullPlayer() {
 
       {pip ? null : (
         <>
-          {/* Gesture layer */}
-          <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
-            <Pressable style={{ flex: 1 }} onPress={() => onTap('l')} accessible={false} />
-            <Pressable style={{ flex: 1 }} onPress={() => onTap('r')} accessible={false} />
-          </View>
+          {/* Gesture layer: taps toggle controls / seek, vertical swipes set brightness and volume */}
+          <GestureDetector gesture={pan}>
+            <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+              <Pressable style={{ flex: 1 }} onPress={() => onTap('l')} accessible={false} />
+              <Pressable style={{ flex: 1 }} onPress={() => onTap('r')} accessible={false} />
+            </View>
+          </GestureDetector>
 
           {ripple ? (
             <Animated.View
@@ -179,8 +214,22 @@ function FullPlayer() {
               entering={ZoomIn.duration(160).reduceMotion(ReduceMotion.System)}
               exiting={FadeOut.duration(200).reduceMotion(ReduceMotion.System)}
               style={[styles.ripple, ripple.side === 'l' ? { left: '12%' } : { right: '12%' }]}>
-              <Icon name={ripple.side === 'l' ? 'rewind' : 'fast-forward'} size={28} color="#fff" />
+              <PlayerIcon name={ripple.side === 'l' ? 'rewind' : 'fast-forward'} size={28} color="#fff" />
               <Text style={styles.rippleText}>{ripple.amount}s</Text>
+            </Animated.View>
+          ) : null}
+
+          {level ? (
+            <Animated.View
+              pointerEvents="none"
+              entering={FadeIn.duration(120).reduceMotion(ReduceMotion.System)}
+              exiting={FadeOut.duration(200).reduceMotion(ReduceMotion.System)}
+              style={[styles.level, { top: insets.top + space.xl }]}>
+              <PlayerIcon name={levelIcon(level.kind, level.value)} size={22} color="#fff" />
+              <View style={styles.levelTrack}>
+                <View style={[styles.levelFill, { width: `${level.value * 100}%` }]} />
+              </View>
+              <Text style={styles.levelText}>{Math.round(level.value * 100)}</Text>
             </Animated.View>
           ) : null}
 
@@ -242,7 +291,7 @@ function FullPlayer() {
                 accessibilityRole="button"
                 accessibilityLabel="Unlock controls"
                 style={styles.unlockBtn}>
-                <Icon name="lock-open-variant" size={22} color="#fff" />
+                <PlayerIcon name="unlock" size={22} color="#fff" />
                 <Text style={styles.unlockText}>Tap to unlock</Text>
               </Pressable>
             </Animated.View>
@@ -255,7 +304,7 @@ function FullPlayer() {
               accessibilityRole="button"
               style={[styles.pill, { right: insets.right + space.xl, bottom: insets.bottom + 120 }]}>
               <Text style={styles.pillText}>Skip intro</Text>
-              <Icon name="skip-forward" size={18} color="#111" />
+              <PlayerIcon name="skip-next" size={18} color="#111" />
             </Pressable>
           ) : null}
 
@@ -294,7 +343,7 @@ function TopBar({
   return (
     <LinearGradient colors={['rgba(0,0,0,0.8)', 'rgba(0,0,0,0)']} style={styles.topGradient} pointerEvents="box-none">
       <View style={[styles.topBar, { paddingTop: insetTop + space.sm, paddingLeft: insetLeft + space.md, paddingRight: insetRight + space.md }]}>
-        <IconButton icon="chevron-down" label="Minimize player" size={30} onPress={() => router.back()} />
+        <IconButton icon="minimize" label="Minimize player" size={30} onPress={() => router.back()} />
         <View style={{ flex: 1, paddingHorizontal: space.sm }}>
           <Text style={styles.topTitle} numberOfLines={1}>
             {animeTitle}
@@ -307,14 +356,14 @@ function TopBar({
             {provider ? <Text style={styles.badge}>{provider === 'downloaded' ? 'OFFLINE' : provider.toUpperCase()}</Text> : null}
           </View>
         </View>
-        <IconButton icon="picture-in-picture-bottom-right" label="Picture in picture" onPress={onPip} />
+        <IconButton icon="pip" label="Picture in picture" onPress={onPip} />
         <IconButton
-          icon={subOn ? 'closed-caption' : 'closed-caption-outline'}
+          icon={subOn ? 'subtitles-on' : 'subtitles-off'}
           label="Subtitles"
           active={subOn}
           onPress={() => onPanel('subs')}
         />
-        <IconButton icon="playlist-play" label="Episodes" onPress={() => onPanel('episodes')} />
+        <IconButton icon="episodes" label="Episodes" onPress={() => onPanel('episodes')} />
       </View>
     </LinearGradient>
   );
@@ -337,9 +386,9 @@ function Transport({ onInteract }: { onInteract: () => void }) {
         accessibilityRole="button"
         accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         style={({ pressed }) => [styles.playBtn, pressed && { transform: [{ scale: 0.94 }] }]}>
-        <Icon name={isPlaying ? 'pause' : 'play'} size={44} color="#fff" />
+        <PlayerIcon name={isPlaying ? 'pause' : 'play'} size={44} color="#fff" />
       </Pressable>
-      <IconButton icon="fast-forward-10" label="Forward 10 seconds" size={34} onPress={act(() => playback.seekBy(10))} />
+      <IconButton icon="forward-10" label="Forward 10 seconds" size={34} onPress={act(() => playback.seekBy(10))} />
       <IconButton icon="skip-next" label="Next episode" size={30} disabled={!hasNext} onPress={act(playback.next)} />
     </View>
   );
@@ -369,15 +418,15 @@ function BottomBar({
       <View style={{ paddingLeft: insets.left + space.lg, paddingRight: insets.right + space.lg, paddingBottom: insets.bottom + space.xs }}>
         <SeekBar onInteract={onInteract} />
         <View style={styles.bottomRow}>
-          <IconButton icon="lock-outline" label="Lock controls" onPress={onLock} />
+          <IconButton icon="lock" label="Lock controls" onPress={onLock} />
           <IconButton
-            icon={fit === 'contain' ? 'fit-to-screen-outline' : 'fit-to-screen'}
+            icon={fit === 'contain' ? 'fill' : 'fit'}
             label={fit === 'contain' ? 'Fill screen' : 'Fit to screen'}
             active={fit === 'cover'}
             onPress={onFit}
           />
           <Pressable onPress={onSettings} hitSlop={4} accessibilityRole="button" accessibilityLabel="Playback settings" style={styles.chip}>
-            <Icon name="cog-outline" size={16} color="#fff" />
+            <PlayerIcon name="settings" size={16} color="#fff" />
             <Text style={styles.chipText}>
               {rate === 1 ? '1×' : `${rate}×`} · {maxHeight ? `${maxHeight}p` : 'Auto'}
             </Text>
@@ -392,7 +441,7 @@ function BottomBar({
               <Text style={styles.nextText} numberOfLines={1}>
                 Next · E{next.number}
               </Text>
-              <Icon name="skip-next" size={18} color="#fff" />
+              <PlayerIcon name="skip-next" size={18} color="#fff" />
             </Pressable>
           ) : null}
         </View>
@@ -493,7 +542,7 @@ function UpNextCard({ insetRight, insetBottom }: { insetRight: number; insetBott
 function FatalState({ message }: { message: string }) {
   return (
     <View style={styles.center}>
-      <Icon name="alert-circle-outline" size={40} color={colors.muted} />
+      <PlayerIcon name="error" size={40} color={colors.muted} />
       <Text style={styles.msg}>{message}</Text>
       <View style={{ flexDirection: 'row', gap: space.md }}>
         <Button label="Retry" icon="refresh" onPress={playback.retry} />
@@ -630,6 +679,11 @@ function EpisodesSheet({ visible, onClose }: { visible: boolean; onClose: () => 
 
 // ---------- primitives ----------
 
+function levelIcon(kind: 'brightness' | 'volume', value: number): PlayerIconName {
+  if (kind === 'brightness') return value < 0.34 ? 'brightness-low' : value < 0.67 ? 'brightness-medium' : 'brightness-high';
+  return value === 0 ? 'volume-off' : value < 0.5 ? 'volume-down' : 'volume-up';
+}
+
 function IconButton({
   icon,
   label,
@@ -638,7 +692,7 @@ function IconButton({
   disabled,
   active,
 }: {
-  icon: IconName;
+  icon: PlayerIconName;
   label: string;
   onPress: () => void;
   size?: number;
@@ -654,7 +708,7 @@ function IconButton({
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled, selected: !!active }}
       style={({ pressed }) => [styles.iconBtn, pressed && styles.iconPressed, disabled && { opacity: 0.3 }]}>
-      <Icon name={icon} size={size} color={active ? colors.accent : '#fff'} />
+      <PlayerIcon name={icon} size={size} color={active ? colors.accent : '#fff'} />
     </Pressable>
   );
 }
@@ -704,7 +758,7 @@ function Option({
         ) : null}
       </View>
       {hint ? <Text style={hint === 'failed' ? styles.optionHint : styles.optionNote}>{hint}</Text> : null}
-      {active ? <Icon name="check" size={18} color={colors.accent} /> : null}
+      {active ? <PlayerIcon name="check" size={18} color={colors.accent} /> : null}
     </Pressable>
   );
 }
@@ -813,6 +867,21 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
 
+  level: {
+    position: 'absolute',
+    alignSelf: 'center',
+    width: 240,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: space.lg,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+  },
+  levelTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
+  levelFill: { height: 4, borderRadius: 2, backgroundColor: colors.accent },
+  levelText: { width: 28, color: '#fff', fontSize: 13, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'] },
   ripple: {
     position: 'absolute',
     top: '38%',

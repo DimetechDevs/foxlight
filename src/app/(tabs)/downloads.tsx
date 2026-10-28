@@ -1,16 +1,17 @@
 import { Image } from 'expo-image';
 import { Paths } from 'expo-file-system';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { BackHandler, Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BottomSheet } from '@/components/bottom-sheet';
 import { openEpisode } from '@/components/continue-watching';
 import { formatBytes } from '@/components/download-button';
 import { Icon, IconName } from '@/components/icon';
 import { ProgressRing } from '@/components/progress-ring';
 import { showToast } from '@/components/toast';
-import { Chip, Empty } from '@/components/ui';
+import { Button, Chip, Empty } from '@/components/ui';
 import {
   deleteDownload,
   DownloadEntry,
@@ -21,7 +22,7 @@ import {
   storageUsed,
   useDownloads,
 } from '@/lib/downloads';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, radius, shadow, space } from '@/lib/theme';
 
 type AudioFilter = 'all' | 'sub' | 'dub';
 /** Last chosen filter, kept while the app runs */
@@ -29,10 +30,6 @@ let lastFilter: AudioFilter = 'all';
 
 /** Open/closed state of each anime folder, kept while the app runs */
 const folderOpen = new Map<number, boolean>();
-
-/** Deletes wait for the Undo window; the files are only removed when it closes */
-const UNDO_MS = 7000;
-const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
 
 const continuous = Platform.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : null;
 
@@ -48,12 +45,18 @@ export default function DownloadsScreen() {
     setFilterState(f);
   };
 
-  // Counts for the filter chips (everything not waiting to be deleted)
-  const visible = Object.values(entries).filter((e) => !pendingDeletes.has(e.id));
+  // Selection mode for deleting several episodes (or whole anime) at once
+  const [selectMode, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  // Episodes waiting for the delete confirmation sheet
+  const [confirm, setConfirm] = useState<DownloadEntry[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const all = Object.values(entries);
   const counts = {
-    all: visible.length,
-    sub: visible.filter((e) => e.audio === 'sub').length,
-    dub: visible.filter((e) => e.audio === 'dub').length,
+    all: all.length,
+    sub: all.filter((e) => e.audio === 'sub').length,
+    dub: all.filter((e) => e.audio === 'dub').length,
   };
 
   const isOpen = (animeId: number, list: DownloadEntry[]) =>
@@ -64,52 +67,112 @@ export default function DownloadsScreen() {
     refresh();
   };
 
-  const remove = (entry: DownloadEntry) => {
-    if (entry.status === 'downloading' || entry.status === 'queued') pauseDownload(entry.id);
-    const timer = setTimeout(() => {
-      pendingDeletes.delete(entry.id);
-      deleteDownload(entry.id);
-      refresh();
-    }, UNDO_MS);
-    pendingDeletes.set(entry.id, timer);
-    refresh();
-    showToast(`Deleted episode ${entry.episode}`, {
-      label: 'Undo',
-      onPress: () => {
-        clearTimeout(timer);
-        pendingDeletes.delete(entry.id);
-        refresh();
-      },
-    });
-  };
-
   const sections = useMemo(() => {
     const byAnime = new Map<number, DownloadEntry[]>();
     for (const e of Object.values(entries)) {
-      if (pendingDeletes.has(e.id)) continue;
       if (filter !== 'all' && e.audio !== filter) continue;
       byAnime.set(e.animeId, [...(byAnime.get(e.animeId) ?? []), e]);
     }
     return [...byAnime.values()]
       .map((list) => {
-        const all = list.sort((a, b) => a.episode - b.episode || a.audio.localeCompare(b.audio));
-        return { key: String(all[0].animeId), first: all[0], all };
+        const sorted = list.sort((a, b) => a.episode - b.episode || a.audio.localeCompare(b.audio));
+        return { key: String(sorted[0].animeId), first: sorted[0], all: sorted };
       })
       .sort((a, b) => Math.max(...b.all.map((d) => d.createdAt)) - Math.max(...a.all.map((d) => d.createdAt)));
-    // pendingDeletes is a module-level map; `refresh` re-renders after it changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, pendingDeletes.size, filter]);
+  }, [entries, filter]);
+
+  // Only what's selected and still on screen (a download may finish deleting elsewhere)
+  const shown = useMemo(() => sections.flatMap((s) => s.all), [sections]);
+  const selected = shown.filter((e) => picked.has(e.id));
+  // Selection ends by itself when nothing is left to select (filter emptied, all deleted)
+  const selecting = selectMode && shown.length > 0;
+
+  const startSelecting = (ids: string[]) => {
+    setPicked(new Set(ids));
+    setSelecting(true);
+  };
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+  const togglePick = (ids: string[]) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const allIn = ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allIn) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  const allPicked = shown.length > 0 && selected.length === shown.length;
+
+  // Back leaves selection mode instead of leaving the screen
+  useEffect(() => {
+    if (!selecting) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      stopSelecting();
+      return true;
+    });
+    return () => sub.remove();
+  }, [selecting]);
+
+  const runDelete = async () => {
+    if (!confirm) return;
+    setDeleting(true);
+    const list = confirm;
+    await Promise.all(list.map((e) => deleteDownload(e.id)));
+    setDeleting(false);
+    setConfirm(null);
+    stopSelecting();
+    showToast(list.length === 1 ? `Deleted episode ${list[0].episode}` : `Deleted ${list.length} episodes`);
+  };
 
   // Recomputed when entries change (a download finishes or is deleted)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const used = useMemo(() => storageUsed(), [entries]);
   const free = Paths.availableDiskSpace;
+  const selectedBytes = selected.reduce((sum, e) => sum + e.bytes, 0);
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top + space.md }}>
-      <Text style={styles.h1} accessibilityRole="header">
-        Downloads
-      </Text>
+      {selecting ? (
+        <View style={styles.headerRow}>
+          <Pressable
+            onPress={stopSelecting}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel selection"
+            style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
+            <Icon name="close" size={20} color={colors.text} />
+          </Pressable>
+          <Text style={[styles.h1, styles.h1Select]} accessibilityRole="header" accessibilityLiveRegion="polite">
+            {selected.length} selected
+          </Text>
+          <Pressable
+            onPress={() => setPicked(allPicked ? new Set() : new Set(shown.map((e) => e.id)))}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.textBtn, pressed && { opacity: 0.6 }]}>
+            <Text style={styles.textBtnLabel}>{allPicked ? 'Select none' : 'Select all'}</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.headerRow}>
+          <Text style={[styles.h1, { flex: 1 }]} accessibilityRole="header">
+            Downloads
+          </Text>
+          {shown.length > 0 ? (
+            <Pressable
+              onPress={() => startSelecting([])}
+              accessibilityRole="button"
+              accessibilityLabel="Select downloads to delete"
+              style={({ pressed }) => [styles.textBtn, pressed && { opacity: 0.6 }]}>
+              <Icon name="select" size={18} color={colors.accent} />
+              <Text style={styles.textBtnLabel}>Select</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
       <View style={styles.storageRow}>
         <Icon name="download" size={14} color={colors.muted} />
         <Text style={styles.storage}>
@@ -155,23 +218,106 @@ export default function DownloadsScreen() {
             return { ...sec, open, data: open ? sec.all : [] };
           })}
           keyExtractor={(e) => e.id}
-          contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}
+          contentContainerStyle={{ padding: space.lg, paddingBottom: selecting ? 120 : space.xxl }}
           stickySectionHeadersEnabled={false}
-          renderSectionHeader={({ section }) => (
-            <FolderHeader
-              first={section.first}
-              all={section.all}
-              open={section.open}
-              onToggle={() => toggle(section.first.animeId, section.all)}
-            />
-          )}
+          renderSectionHeader={({ section }) => {
+            const ids = section.all.map((e) => e.id);
+            const n = ids.filter((id) => picked.has(id)).length;
+            return (
+              <FolderHeader
+                first={section.first}
+                all={section.all}
+                open={section.open}
+                onToggle={() => toggle(section.first.animeId, section.all)}
+                selection={selecting ? (n === 0 ? 'none' : n === ids.length ? 'all' : 'some') : undefined}
+                onSelect={() => togglePick(ids)}
+                onLongPress={() => (selecting ? togglePick(ids) : startSelecting(ids))}
+              />
+            );
+          }}
           renderItem={({ item, index, section }) => (
-            <EpisodeCard entry={item} last={index === section.data.length - 1} onDelete={() => remove(item)} />
+            <EpisodeCard
+              entry={item}
+              last={index === section.data.length - 1}
+              selected={selecting ? picked.has(item.id) : undefined}
+              onSelect={() => togglePick([item.id])}
+              onLongPress={() => (selecting ? togglePick([item.id]) : startSelecting([item.id]))}
+              onDelete={() => setConfirm([item])}
+            />
           )}
           renderSectionFooter={() => <View style={{ height: space.md }} />}
         />
       )}
+
+      {selecting ? (
+        <View style={styles.selectBar}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.selectCount}>
+              {selected.length} episode{selected.length === 1 ? '' : 's'}
+            </Text>
+            <Text style={styles.storage}>{selected.length ? formatBytes(selectedBytes) : 'Tap episodes or a whole anime'}</Text>
+          </View>
+          <Button
+            label="Delete"
+            icon="trash-outline"
+            variant="danger"
+            disabled={selected.length === 0}
+            onPress={() => setConfirm(selected)}
+          />
+        </View>
+      ) : null}
+
+      <DeleteSheet list={confirm} busy={deleting} onConfirm={runDelete} onClose={() => !deleting && setConfirm(null)} />
     </View>
+  );
+}
+
+/** Asks before anything is removed from the phone, for one episode or many. */
+function DeleteSheet({
+  list,
+  busy,
+  onConfirm,
+  onClose,
+}: {
+  list: DownloadEntry[] | null;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  // Keep the last list while the sheet animates closed
+  const [shown, setShown] = useState<DownloadEntry[]>([]);
+  if (list && list !== shown) setShown(list);
+
+  const one = shown.length === 1;
+  const anime = new Set(shown.map((e) => e.animeId));
+  const bytes = shown.reduce((sum, e) => sum + e.bytes, 0);
+  const running = shown.filter((e) => e.status === 'downloading' || e.status === 'queued').length;
+  const title = one ? `Delete episode ${shown[0].episode}?` : `Delete ${shown.length} episodes?`;
+  const subtitle =
+    anime.size === 1 ? `${shown[0]?.animeTitle ?? ''}${one ? ` · ${shown[0].audio.toUpperCase()}` : ''}` : `From ${anime.size} anime`;
+
+  return (
+    <BottomSheet visible={!!list} title={title} subtitle={subtitle} onClose={onClose}>
+      <View style={{ gap: space.md }}>
+        <Text style={styles.sheetText}>
+          {bytes > 0 ? `This frees ${formatBytes(bytes)}. ` : ''}
+          {running ? `${running === 1 ? 'A download in progress' : `${running} downloads in progress`} will stop. ` : ''}
+          You can download {one ? 'it' : 'them'} again later.
+        </Text>
+        <Button label={busy ? 'Deleting…' : 'Delete'} icon="trash-outline" variant="danger" disabled={busy} onPress={onConfirm} />
+        <Button label="Cancel" variant="ghost" disabled={busy} onPress={onClose} />
+      </View>
+    </BottomSheet>
+  );
+}
+
+function Checkbox({ state }: { state: 'all' | 'some' | 'none' }) {
+  return (
+    <Icon
+      name={state === 'all' ? 'checkmark-circle' : state === 'some' ? 'minus-circle' : 'circle'}
+      size={28}
+      color={state === 'none' ? colors.muted : colors.accent}
+    />
   );
 }
 
@@ -180,21 +326,41 @@ function FolderHeader({
   all,
   open,
   onToggle,
+  selection,
+  onSelect,
+  onLongPress,
 }: {
   first: DownloadEntry;
   all: DownloadEntry[];
   open: boolean;
   onToggle: () => void;
+  /** Set while selecting: how many of this anime's episodes are picked */
+  selection?: 'all' | 'some' | 'none';
+  onSelect: () => void;
+  onLongPress: () => void;
 }) {
   const active = all.filter((e) => e.status !== 'done').length;
   const size = all.reduce((sum, e) => sum + e.bytes, 0);
+  const selecting = selection !== undefined;
   return (
     <View style={[styles.folder, open && styles.folderOpen]}>
       <Pressable
-        onPress={() => router.push({ pathname: '/anime/[id]', params: { id: String(first.animeId), from: 'downloads' } })}
-        accessibilityRole="button"
-        accessibilityLabel={`Open ${first.animeTitle}, ${all.length} downloaded episodes`}
+        onPress={
+          selecting
+            ? onSelect
+            : () => router.push({ pathname: '/anime/[id]', params: { id: String(first.animeId), from: 'downloads' } })
+        }
+        onLongPress={onLongPress}
+        accessibilityRole={selecting ? 'checkbox' : 'button'}
+        accessibilityState={selecting ? { checked: selection === 'all' ? true : selection === 'some' ? 'mixed' : false } : undefined}
+        accessibilityLabel={
+          selecting
+            ? `Select all ${all.length} episodes of ${first.animeTitle}`
+            : `Open ${first.animeTitle}, ${all.length} downloaded episodes`
+        }
+        accessibilityHint={selecting ? undefined : 'Long press to select for deleting'}
         style={({ pressed }) => [styles.folderMain, pressed && { opacity: 0.7 }]}>
+        {selecting ? <Checkbox state={selection} /> : null}
         <Image source={first.coverFile || first.cover} style={styles.cover} contentFit="cover" />
         <View style={{ flex: 1, gap: 6 }}>
           <Text style={styles.animeTitle} numberOfLines={2}>
@@ -220,10 +386,26 @@ function FolderHeader({
   );
 }
 
-function EpisodeCard({ entry, last, onDelete }: { entry: DownloadEntry; last: boolean; onDelete: () => void }) {
+function EpisodeCard({
+  entry,
+  last,
+  selected,
+  onSelect,
+  onLongPress,
+  onDelete,
+}: {
+  entry: DownloadEntry;
+  last: boolean;
+  /** Set while selecting */
+  selected?: boolean;
+  onSelect: () => void;
+  onLongPress: () => void;
+  onDelete: () => void;
+}) {
   const live = useDownloads((s) => (s.live?.id === entry.id ? s.live : null));
   const pct = entry.total > 0 ? entry.done / entry.total : 0;
   const done = entry.status === 'done';
+  const selecting = selected !== undefined;
   const preparing = entry.status === 'downloading' && (live?.phase === 'preparing' || entry.total === 0);
   const play = () => openEpisode({ animeId: entry.animeId, episode: entry.episode, audio: entry.audio });
 
@@ -255,11 +437,21 @@ function EpisodeCard({ entry, last, onDelete }: { entry: DownloadEntry; last: bo
 
   return (
     <Pressable
-      onPress={done ? play : undefined}
-      disabled={!done}
-      accessibilityRole={done ? 'button' : undefined}
-      accessibilityLabel={done ? `Play episode ${entry.episode}, ${entry.episodeTitle}` : undefined}
-      style={({ pressed }) => [styles.card, last && styles.cardLast, pressed && { backgroundColor: colors.surfaceAlt }]}>
+      onPress={selecting ? onSelect : done ? play : undefined}
+      onLongPress={onLongPress}
+      accessibilityRole={selecting ? 'checkbox' : done ? 'button' : undefined}
+      accessibilityState={selecting ? { checked: selected } : undefined}
+      accessibilityLabel={
+        selecting || done ? `${selecting ? 'Select' : 'Play'} episode ${entry.episode}, ${entry.episodeTitle}` : undefined
+      }
+      accessibilityHint={selecting ? undefined : 'Long press to select for deleting'}
+      style={({ pressed }) => [
+        styles.card,
+        last && styles.cardLast,
+        selected && { backgroundColor: colors.accentSoft },
+        pressed && { backgroundColor: colors.surfaceAlt },
+      ]}>
+      {selecting ? <Checkbox state={selected ? 'all' : 'none'} /> : null}
       <View style={styles.thumbWrap}>
         <Image source={entry.episodeImage || entry.coverFile || entry.cover} style={styles.thumb} contentFit="cover" />
         <View style={styles.thumbShade} />
@@ -311,28 +503,30 @@ function EpisodeCard({ entry, last, onDelete }: { entry: DownloadEntry; last: bo
         )}
       </View>
 
-      <View style={styles.actions}>
-        <Pressable
-          onPress={primary.onPress}
-          hitSlop={2}
-          accessibilityRole="button"
-          accessibilityLabel={primary.label}
-          style={({ pressed }) => [
-            styles.roundBtn,
-            primary.filled && styles.roundBtnAccent,
-            pressed && (primary.filled ? { opacity: 0.8 } : styles.roundBtnPressed),
-          ]}>
-          <Icon name={primary.icon} size={18} color={primary.filled ? '#111' : colors.text} />
-        </Pressable>
-        <Pressable
-          onPress={onDelete}
-          hitSlop={2}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete episode ${entry.episode}`}
-          style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
-          <Icon name="trash-outline" size={18} color={colors.muted} />
-        </Pressable>
-      </View>
+      {selecting ? null : (
+        <View style={styles.actions}>
+          <Pressable
+            onPress={primary.onPress}
+            hitSlop={2}
+            accessibilityRole="button"
+            accessibilityLabel={primary.label}
+            style={({ pressed }) => [
+              styles.roundBtn,
+              primary.filled && styles.roundBtnAccent,
+              pressed && (primary.filled ? { opacity: 0.8 } : styles.roundBtnPressed),
+            ]}>
+            <Icon name={primary.icon} size={18} color={primary.filled ? '#111' : colors.text} />
+          </Pressable>
+          <Pressable
+            onPress={onDelete}
+            hitSlop={2}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete episode ${entry.episode}`}
+            style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
+            <Icon name="trash-outline" size={18} color={colors.muted} />
+          </Pressable>
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -347,7 +541,30 @@ function Pill({ text, icon, accent }: { text: string; icon?: IconName; accent?: 
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, fontSize: 28, fontWeight: '800', paddingHorizontal: space.lg },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, minHeight: 44 },
+  h1: { color: colors.text, fontSize: 28, fontWeight: '800' },
+  h1Select: { flex: 1, fontSize: 22, fontVariant: ['tabular-nums'] },
+  textBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.sm },
+  textBtnLabel: { color: colors.accent, fontSize: 15, fontWeight: '700' },
+  selectBar: {
+    position: 'absolute',
+    left: space.lg,
+    right: space.lg,
+    bottom: space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    paddingLeft: space.lg,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    ...shadow.card,
+    ...continuous,
+  },
+  selectCount: { color: colors.text, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  sheetText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
   storageRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, marginTop: 4 },
   storage: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
   banner: {
