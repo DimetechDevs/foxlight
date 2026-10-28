@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
@@ -16,6 +17,7 @@ import {
   removeRecentSearch,
   topGenre,
   useBrowse,
+  useGenreCovers,
   useSearchState,
   YEARS,
 } from '@/lib/browse';
@@ -24,7 +26,7 @@ import { colors, radius, shadow, space } from '@/lib/theme';
 const COLS = 3;
 const THIS_YEAR = YEARS[0];
 
-// Two-stop gradients for the genre tiles
+// Each genre's colour, tinted over its cover art
 const GENRE_COLORS: Record<string, [string, string]> = {
   Action: ['#FF5F6D', '#C2185B'],
   Adventure: ['#F7971E', '#E65100'],
@@ -178,6 +180,7 @@ function Discover({
 
   const forYou = useBrowse({ genre: favourite ?? 'Action' });
   const thisYear = useBrowse({ year: THIS_YEAR });
+  const covers = useGenreCovers();
   const forYouSkeleton = useDelayed(forYou.isLoading);
   const thisYearSkeleton = useDelayed(thisYear.isLoading);
   const tileW = (width - space.lg * 2 - space.md) / 2;
@@ -250,9 +253,7 @@ function Discover({
             accessibilityRole="button"
             accessibilityLabel={`Browse ${g}`}
             style={[styles.tile, { width: tileW }]}>
-            <LinearGradient colors={GENRE_COLORS[g]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.tileFill}>
-              <Text style={styles.tileText}>{g}</Text>
-            </LinearGradient>
+            <GenreTile genre={g} image={covers.data?.[g]?.image} featured={covers.data?.[g]?.title} />
           </PressableScale>
         ))}
       </View>
@@ -264,6 +265,37 @@ function Discover({
         ))}
       </ScrollView>
     </ScrollView>
+  );
+}
+
+/** Cover art of the genre's most popular anime under a tint of the genre's colour */
+function GenreTile({ genre, image, featured }: { genre: string; image?: string; featured?: string }) {
+  const [from, to] = GENRE_COLORS[genre];
+  return (
+    <View style={styles.tileFill}>
+      {/* Plain colour until the art arrives (and if it never does) */}
+      <LinearGradient colors={[from, to]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      {image ? (
+        <Image source={image} style={StyleSheet.absoluteFill} contentFit="cover" transition={250} recyclingKey={image} />
+      ) : null}
+      <LinearGradient
+        colors={[`${from}F2`, `${to}A6`, `${to}1A`]}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={styles.tileLabel}>
+        <Text style={styles.tileText} numberOfLines={1}>
+          {genre}
+        </Text>
+        {featured ? (
+          <Text style={styles.tileSub} numberOfLines={1}>
+            {featured}
+          </Text>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
@@ -294,7 +326,16 @@ const styles = StyleSheet.create({
   },
   recentText: { flex: 1, color: colors.text, fontSize: 15 },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingHorizontal: space.lg },
-  tile: { height: 76, borderRadius: radius.lg, ...shadow.card },
-  tileFill: { flex: 1, borderRadius: radius.lg, padding: space.md, justifyContent: 'flex-end' },
-  tileText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  tile: { height: 104, borderRadius: radius.lg, ...shadow.card },
+  tileFill: { flex: 1, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surface },
+  tileLabel: { flex: 1, justifyContent: 'flex-end', padding: space.md, gap: 2 },
+  tileText: {
+    color: '#fff',
+    fontSize: 17,
+    fontWeight: '800',
+    textShadowColor: 'rgba(0,0,0,0.45)',
+    textShadowRadius: 6,
+    textShadowOffset: { width: 0, height: 1 },
+  },
+  tileSub: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600', maxWidth: '85%' },
 });

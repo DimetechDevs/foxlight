@@ -32,7 +32,7 @@ const queryClient = new QueryClient({
 // Home, search browsing and anime details are kept on the phone, so the app opens instantly
 // (even offline) and refreshes in the background. Episode lists and streams are not: they
 // are large and their links expire.
-const CACHED_QUERIES = new Set(['list', 'spotlight', 'browse', 'info']);
+const CACHED_QUERIES = new Set(['list', 'spotlight', 'browse', 'info', 'genre-covers']);
 const persister = createAsyncStoragePersister({
   storage: AsyncStorage,
   key: 'foxlight:query-cache',

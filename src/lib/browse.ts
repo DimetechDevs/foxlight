@@ -97,6 +97,48 @@ export function useBrowse(filters: BrowseFilters, enabled = true) {
   });
 }
 
+export interface GenreCover {
+  /** Wide artwork when the anime has a banner, else its poster */
+  image: string;
+  title: string;
+}
+
+/**
+ * Artwork for the genre tiles: one AniList request asks for the most popular anime of every
+ * genre at once. Each genre gets a different anime, so the same show isn't on several tiles.
+ */
+async function fetchGenreCovers(): Promise<Record<string, GenreCover>> {
+  const alias = (g: string) => `g${GENRES.indexOf(g as (typeof GENRES)[number])}`;
+  const query = `query {${GENRES.map(
+    (g) =>
+      `
+  ${alias(g)}: Page(perPage: 6) { media(type: ANIME, isAdult: false, genre_in: [${JSON.stringify(g)}], sort: POPULARITY_DESC) { id bannerImage coverImage { extraLarge } title { romaji english } } }`,
+  ).join('')}
+}`;
+  const res = await fetch(ANILIST, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query }),
+  });
+  if (!res.ok) throw new Error(`AniList returned ${res.status}`);
+  const json = await res.json();
+  const used = new Set<number>();
+  const covers: Record<string, GenreCover> = {};
+  for (const g of GENRES) {
+    const list: any[] = json?.data?.[alias(g)]?.media ?? [];
+    const pick = list.find((m) => !used.has(m.id) && m.bannerImage) ?? list.find((m) => !used.has(m.id)) ?? list[0];
+    if (!pick) continue;
+    used.add(pick.id);
+    covers[g] = { image: pick.bannerImage || pick.coverImage?.extraLarge, title: pick.title?.english || pick.title?.romaji };
+  }
+  return covers;
+}
+
+export function useGenreCovers() {
+  // Kept for a day (and saved for offline use): which shows are most popular barely changes
+  return useQuery({ queryKey: ['genre-covers'], queryFn: fetchGenreCovers, staleTime: 24 * 60 * 60_000 });
+}
+
 // ---------- search history & taste (local only) ----------
 
 interface SearchState {
