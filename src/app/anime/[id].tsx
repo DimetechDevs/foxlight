@@ -12,8 +12,8 @@ import { QualitySheet } from '@/components/quality-sheet';
 import { showToast } from '@/components/toast';
 import { EpisodeSkeleton, Skeleton, useDelayed } from '@/components/skeleton';
 import { Button, Chip, ErrorBox, SectionTitle } from '@/components/ui';
-import { EpisodeRow, Media, titleOf, useEpisodes, useInfo } from '@/lib/api';
-import { downloadId, enqueueDownload, getDownload } from '@/lib/downloads';
+import { EpisodeRow, Media, MediaFull, titleOf, useEpisodes, useInfo } from '@/lib/api';
+import { downloadId, enqueueDownload, getDownload, setEpisodeImage, useDownloads } from '@/lib/downloads';
 import { recordGenres } from '@/lib/browse';
 import { toggleBookmark, useLibrary } from '@/lib/library';
 import { QualityOption, useQualities } from '@/lib/qualities';
@@ -23,13 +23,34 @@ import { colors, radius, space } from '@/lib/theme';
 const PAGE = 50;
 
 export default function AnimeScreen() {
-  const { id: idParam } = useLocalSearchParams<{ id: string }>();
+  const { id: idParam, from } = useLocalSearchParams<{ id: string; from?: string }>();
   const id = Number(idParam);
+  // Opened from a Downloads folder: downloaded episodes stand out, the rest are greyed out
+  const fromDownloads = from === 'downloads';
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
 
   const info = useInfo(id);
   const eps = useEpisodes(id);
+
+  const allDownloads = useDownloads((s) => s.entries);
+  const saved = useMemo(() => Object.values(allDownloads).filter((d) => d.animeId === id), [allDownloads, id]);
+  const isSaved = (n: number, a: AudioPref) => saved.some((d) => d.episode === n && d.audio === a && d.status === 'done');
+
+  // Build the list from what's downloaded when the server can't list episodes (offline), and
+  // while it's still searching when opened from Downloads, so those show up instantly
+  const episodes = useMemo<EpisodeRow[] | undefined>(() => {
+    if (eps.data) return eps.data.episodes;
+    if (!eps.isError && !fromDownloads) return undefined;
+    const rows = new Map<number, EpisodeRow>();
+    for (const d of saved) {
+      if (d.status !== 'done') continue;
+      const row = rows.get(d.episode) ?? { number: d.episode, title: d.episodeTitle, filler: false, sub: {}, dub: {} };
+      row[d.audio] = { downloaded: d.id };
+      rows.set(d.episode, row);
+    }
+    return [...rows.values()].sort((a, b) => a.number - b.number);
+  }, [eps.data, eps.isError, saved, fromDownloads]);
   const history = useLibrary((s) => s.history[id]);
   const progress = useLibrary((s) => s.progress[id]);
   const bookmarked = useLibrary((s) => Boolean(s.bookmarks[id]));
@@ -38,16 +59,26 @@ export default function AnimeScreen() {
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(0);
 
-  const hasDub = useMemo(() => eps.data?.episodes.some((e) => Object.keys(e.dub).length) ?? false, [eps.data]);
+  const hasDub = useMemo(() => episodes?.some((e) => Object.keys(e.dub).length) ?? false, [episodes]);
   const effectiveAudio: AudioPref = audio === 'dub' && !hasDub ? 'sub' : audio;
   const list = useMemo(
-    () => (eps.data?.episodes ?? []).filter((e) => Object.keys(e[effectiveAudio]).length > 0),
-    [eps.data, effectiveAudio],
+    () => (episodes ?? []).filter((e) => Object.keys(e[effectiveAudio]).length > 0),
+    [episodes, effectiveAudio],
   );
   const pages = Math.ceil(list.length / PAGE);
   const visible = list.slice(page * PAGE, page * PAGE + PAGE);
   const infoSkeleton = useDelayed(info.isLoading);
   const episodesSkeleton = useDelayed(eps.isLoading);
+
+  // Give older downloads their episode thumbnails once the server lists them
+  useEffect(() => {
+    if (!eps.data) return;
+    for (const d of saved) {
+      if (d.episodeImage) continue;
+      const img = eps.data.episodes.find((e) => e.number === d.episode)?.image;
+      if (img) setEpisodeImage(d.id, img);
+    }
+  }, [eps.data, saved]);
 
   // Learn which genres the user opens most, for search suggestions
   const genres = info.data?.genres;
@@ -66,11 +97,29 @@ export default function AnimeScreen() {
     !!picker,
   );
 
-  if (info.isLoading) return <DetailsSkeleton visible={infoSkeleton} topInset={insets.top} />;
-  if (info.isError || !info.data)
+  // With downloads on the phone the page can render from them right away (and fully offline)
+  const local = saved[0];
+  if (!info.data && !local) {
+    if (info.isLoading) return <DetailsSkeleton visible={infoSkeleton} topInset={insets.top} />;
     return <ErrorBox message={(info.error as Error)?.message || 'Not found'} onRetry={() => info.refetch()} />;
+  }
 
-  const m = info.data;
+  const m: MediaFull = info.data ?? {
+    id,
+    title: { romaji: local.animeTitle, english: local.animeTitle, native: null },
+    coverImage: { large: local.coverFile || local.cover },
+    bannerImage: null,
+    format: null,
+    season: null,
+    seasonYear: null,
+    episodes: null,
+    duration: null,
+    status: '',
+    averageScore: null,
+    genres: [],
+    nextAiringEpisode: null,
+    description: null,
+  };
   const title = titleOf(m.title);
   const cover = m.coverImage.extraLarge || m.coverImage.large;
   const description = (m.description || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').trim();
@@ -140,7 +189,7 @@ export default function AnimeScreen() {
       </View>
 
       <View style={{ paddingHorizontal: space.lg, gap: space.md, marginTop: space.lg }}>
-        {eps.isLoading ? (
+        {eps.isLoading && !list.length ? (
           <Button label="Finding episodes…" icon="hourglass-outline" onPress={() => {}} disabled />
         ) : resumeEp ? (
           <Button
@@ -193,6 +242,12 @@ export default function AnimeScreen() {
         }>
         Episodes {list.length ? `(${list.length})` : ''}
       </SectionTitle>
+      {fromDownloads ? (
+        <Text style={styles.savedNote}>
+          {list.filter((e) => isSaved(e.number, effectiveAudio)).length} downloaded · others stream or download from the
+          server
+        </Text>
+      ) : null}
 
       {pages > 1 ? (
         <FlatList
@@ -211,7 +266,7 @@ export default function AnimeScreen() {
         />
       ) : null}
 
-      {eps.isLoading ? (
+      {eps.isLoading && !list.length ? (
         episodesSkeleton ? (
           <View accessibilityLabel="Loading episodes">
             <Text style={styles.searching}>Searching servers… the first visit can take ~20s</Text>
@@ -220,7 +275,7 @@ export default function AnimeScreen() {
             ))}
           </View>
         ) : null
-      ) : eps.isError ? (
+      ) : eps.isError && !list.length ? (
         <ErrorBox message={(eps.error as Error).message} onRetry={() => eps.refetch()} />
       ) : list.length === 0 ? (
         <Text style={styles.none}>No episodes available yet.</Text>
@@ -237,6 +292,7 @@ export default function AnimeScreen() {
         cover,
         episode: e.number,
         episodeTitle: e.title,
+        episodeImage: e.image,
         audio: effectiveAudio,
         quality: option.quality,
         // One episode: start with a server known to have this quality
@@ -275,12 +331,14 @@ export default function AnimeScreen() {
           progress={progress?.[item.number]}
           onPress={() => play(item)}
           onRequestDownload={() => setPicker({ episodes: [item] })}
+          dimmed={fromDownloads && !isSaved(item.number, effectiveAudio)}
           download={{
             animeId: id,
             animeTitle: title,
             cover,
             episode: item.number,
             episodeTitle: item.title,
+            episodeImage: item.image,
             audio: effectiveAudio,
           }}
         />
@@ -341,6 +399,7 @@ function EpisodeItem({
   onPress,
   onRequestDownload,
   download,
+  dimmed,
 }: {
   ep: EpisodeRow;
   fallbackImage: string;
@@ -349,10 +408,20 @@ function EpisodeItem({
   onPress: () => void;
   onRequestDownload: () => void;
   download: DownloadTarget;
+  /** Not downloaded (shown greyed out on a downloads page; still streams and downloads) */
+  dimmed?: boolean;
 }) {
   const pct = progress && progress.duration > 0 ? Math.min(1, progress.position / progress.duration) : 0;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.ep, current && styles.epCurrent, pressed && { opacity: 0.7 }]}>
+    <Pressable
+      onPress={onPress}
+      accessibilityHint={dimmed ? 'Not downloaded; plays from the server' : undefined}
+      style={({ pressed }) => [
+        styles.ep,
+        current && styles.epCurrent,
+        dimmed && styles.epDimmed,
+        pressed && { opacity: dimmed ? 0.3 : 0.7 },
+      ]}>
       <View>
         <Image source={ep.image || fallbackImage} style={styles.epThumb} contentFit="cover" />
         {pct > 0 ? (
@@ -415,6 +484,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   epCurrent: { borderWidth: 1, borderColor: colors.accent },
+  epDimmed: { opacity: 0.45 },
+  savedNote: { color: colors.muted, fontSize: 12, paddingHorizontal: space.lg, marginTop: -space.sm, marginBottom: space.md },
   dlAll: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   epThumb: { width: 120, height: 68, borderRadius: radius.sm, backgroundColor: colors.surfaceAlt },
   epTrack: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.25)' },

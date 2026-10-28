@@ -1,4 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
+import { QueryClient } from '@tanstack/react-query';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -17,9 +20,31 @@ import { colors } from '@/lib/theme';
 
 SplashScreen.preventAutoHideAsync();
 
+const CACHE_AGE = 3 * 24 * 60 * 60_000;
+
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 5 * 60_000 } },
+  // gcTime must outlive the persisted cache, or restored data is dropped straight away
+  defaultOptions: { queries: { retry: 1, staleTime: 5 * 60_000, gcTime: CACHE_AGE } },
 });
+
+// Home, search browsing and anime details are kept on the phone, so the app opens instantly
+// (even offline) and refreshes in the background. Episode lists and streams are not: they
+// are large and their links expire.
+const CACHED_QUERIES = new Set(['list', 'spotlight', 'browse', 'info']);
+const persister = createAsyncStoragePersister({
+  storage: AsyncStorage,
+  key: 'foxlight:query-cache',
+  throttleTime: 3000,
+});
+const persistOptions = {
+  persister,
+  maxAge: CACHE_AGE,
+  buster: 'v1',
+  dehydrateOptions: {
+    shouldDehydrateQuery: (q: { state: { status: string }; queryKey: readonly unknown[] }) =>
+      q.state.status === 'success' && CACHED_QUERIES.has(String(q.queryKey[0])),
+  },
+};
 
 const theme = {
   ...DarkTheme,
@@ -69,7 +94,7 @@ function RootStack() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
       <SettingsProvider>
         <ThemeProvider value={theme}>
           <StatusBar style="light" />
@@ -79,7 +104,7 @@ export default function RootLayout() {
           <ToastHost />
         </ThemeProvider>
       </SettingsProvider>
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
     </GestureHandlerRootView>
   );
 }

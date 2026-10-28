@@ -12,6 +12,7 @@ export interface DownloadTarget {
   cover: string;
   episode: number;
   episodeTitle: string;
+  episodeImage?: string;
   audio: AudioPref;
   provider?: string;
 }

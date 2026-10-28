@@ -36,6 +36,8 @@ export interface DownloadEntry {
   coverFile?: string;
   episode: number;
   episodeTitle: string;
+  /** Episode thumbnail (remote), for the Downloads cards */
+  episodeImage?: string;
   audio: AudioPref;
   provider?: string;
   quality?: number;
@@ -59,12 +61,50 @@ interface Piece {
   sourceKeyHex?: string;
   sourceIvHex?: string;
   range?: { start: number; length: number };
+  /** The same piece straight from its CDN (skipping the server's proxy), when known */
+  direct?: { url: string; headers: Record<string, string> };
 }
 
 interface Plan {
   provider: string;
   quality: number;
   pieces: Piece[];
+  /** Pieces download straight from the CDN; turned off if the CDN refuses */
+  direct?: boolean;
+}
+
+/**
+ * The proxy URL carries the real CDN address and the headers the CDN expects. Downloading
+ * from the CDN directly cuts out the server (often the bottleneck) entirely.
+ */
+function directOf(proxyUrl: string): Piece['direct'] {
+  const q = proxyUrl.indexOf('?');
+  if (q === -1 || !proxyUrl.slice(0, q).endsWith('/api/proxy')) return undefined;
+  const params = new URLSearchParams(proxyUrl.slice(q + 1));
+  const url = params.get('url');
+  if (!url || params.get('playlist_key')) return undefined;
+  const headers: Record<string, string> = {};
+  try {
+    Object.assign(headers, JSON.parse(params.get('headers') || '{}'));
+  } catch {}
+  const referer = params.get('referer') || headers.Referer || headers.referer;
+  if (referer) {
+    headers.Referer = referer;
+    const origin = /^(https?:\/\/[^/]+)/i.exec(referer)?.[1];
+    if (origin && !headers.Origin) headers.Origin = origin;
+  }
+  headers['User-Agent'] =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  return { url, headers };
+}
+
+/** True when the bytes are real media (MPEG-TS, fragmented MP4, AAC), not a disguised image. */
+function looksLikeMedia(b: Uint8Array) {
+  if (b.length < 12) return false;
+  if (b[0] === 0x47) return true; // MPEG-TS sync byte
+  if (b[0] === 0xff && (b[1] & 0xf0) === 0xf0) return true; // ADTS audio
+  const box = String.fromCharCode(b[4], b[5], b[6], b[7]);
+  return ['ftyp', 'styp', 'moof', 'sidx'].includes(box); // fMP4
 }
 
 interface Config {
@@ -196,6 +236,7 @@ export function enqueueDownload(input: {
   cover: string;
   episode: number;
   episodeTitle: string;
+  episodeImage?: string;
   audio: AudioPref;
   provider?: string;
   /** Requested quality (720 = 720p); the server list is searched for exactly this */
@@ -229,6 +270,11 @@ function requestNotificationPermission() {
   if (askedNotificationPermission || Platform.OS !== 'android' || Platform.Version < 33) return;
   askedNotificationPermission = true;
   PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => {});
+}
+
+/** Backfills the episode thumbnail for downloads saved before thumbnails were stored. */
+export function setEpisodeImage(id: string, url: string) {
+  if (entries[id] && !entries[id].episodeImage) patch(id, { episodeImage: url });
 }
 
 export function pauseDownload(id: string) {
@@ -485,18 +531,34 @@ async function fetchPieces(
       try {
         // Await first, then add: `bytes += await …` reads `bytes` before the await,
         // so parallel workers would overwrite each other's totals
-        const written = await withRetry(() =>
-          Vault.downloadSegment({
-            url: piece.url,
-            dest: dest.uri,
-            keyHex: piece.encrypt ? key : undefined,
-            ivHex: piece.encrypt ? piece.iv : undefined,
-            sourceKeyHex: piece.sourceKeyHex,
-            sourceIvHex: piece.sourceIvHex,
-            rangeStart: piece.range?.start,
-            rangeLength: piece.range?.length,
-          }),
-        );
+        const fetchPiece = (useDirect: boolean) =>
+          withRetry(() =>
+            Vault.downloadSegment({
+              url: useDirect ? piece.direct!.url : piece.url,
+              headers: useDirect ? piece.direct!.headers : undefined,
+              dest: dest.uri,
+              keyHex: piece.encrypt ? key : undefined,
+              ivHex: piece.encrypt ? piece.iv : undefined,
+              sourceKeyHex: piece.sourceKeyHex,
+              sourceIvHex: piece.sourceIvHex,
+              rangeStart: piece.range?.start,
+              rangeLength: piece.range?.length,
+            }),
+          );
+        let written: number;
+        if (plan.direct && piece.direct) {
+          try {
+            written = await fetchPiece(true);
+          } catch (e) {
+            if (httpStatusOf(e) === null) throw e;
+            // The CDN refused us (e.g. signed links tied to the server's IP): proxy from now on
+            plan.direct = false;
+            writePlan(dir, plan);
+            written = await fetchPiece(false);
+          }
+        } else {
+          written = await fetchPiece(false);
+        }
         bytes += written;
         done++;
         const now = Date.now();
@@ -672,6 +734,7 @@ async function planFromWatch(
       pieces.push({
         file: `${prefix}/${String(i).padStart(5, '0')}.${ext}`,
         url: seg.uri,
+        direct: directOf(seg.uri),
         encrypt: true,
         iv: sequenceIv(i),
         sourceKeyHex: seg.key ? `@${seg.key.uri}` : undefined, // resolved below
@@ -704,22 +767,45 @@ async function planFromWatch(
   lines.push(`#EXT-X-STREAM-INF:${attrs.join(',')}`, 'video.m3u8');
   new File(dir, 'master.m3u8').write(lines.join('\n') + '\n');
 
-  // A playlist can load while its video pieces are unreachable; check one before committing
-  // to this server, so a broken one fails over to the next instead of failing the download
   const sample = pieces.find((p) => p.encrypt) ?? pieces[0];
   const probe = new File(dir, `probe-${Date.now()}.bin`);
-  try {
-    await Vault.downloadSegment({
-      url: sample.url,
-      dest: probe.uri,
-      rangeStart: sample.range?.start,
-      rangeLength: sample.range?.length,
-    });
-  } finally {
-    if (probe.exists) probe.delete();
+
+  // Try one piece straight from the CDN: if it arrives as real media, download every piece
+  // that way. Disguised pieces (image wrappers) or encrypted ones keep going through the proxy.
+  let direct = false;
+  if (sample.direct && !sample.sourceKeyHex) {
+    try {
+      await Vault.downloadSegment({
+        url: sample.direct.url,
+        headers: sample.direct.headers,
+        dest: probe.uri,
+        rangeStart: sample.range?.start,
+        rangeLength: sample.range?.length,
+      });
+      direct = looksLikeMedia(await probe.bytes());
+    } catch {
+      direct = false;
+    } finally {
+      if (probe.exists) probe.delete();
+    }
   }
 
-  return { provider: watch.provider, quality, pieces };
+  // A playlist can load while its video pieces are unreachable; check one before committing
+  // to this server, so a broken one fails over to the next instead of failing the download
+  if (!direct) {
+    try {
+      await Vault.downloadSegment({
+        url: sample.url,
+        dest: probe.uri,
+        rangeStart: sample.range?.start,
+        rangeLength: sample.range?.length,
+      });
+    } finally {
+      if (probe.exists) probe.delete();
+    }
+  }
+
+  return { provider: watch.provider, quality, pieces, direct };
 }
 
 function localPlaylist(track: MediaPlaylist, prefix: string, keyUri: string) {

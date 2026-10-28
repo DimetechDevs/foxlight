@@ -39,6 +39,9 @@ export default function LibraryScreen() {
           <Empty icon="time-outline" title="Nothing watched yet" hint="Episodes you watch show up here." />
         ) : (
           <FlatList
+            // Separate keys: History (1 column) and Saved (3 columns) sit in the same spot, and a
+            // FlatList can't change numColumns in place (it crashes), so each tab gets its own list
+            key="history"
             data={history}
             keyExtractor={(e) => String(e.animeId)}
             contentContainerStyle={{ padding: space.lg, gap: space.lg }}
@@ -64,6 +67,7 @@ export default function LibraryScreen() {
         <Empty icon="bookmark-outline" title="No saved anime" hint="Tap the bookmark on any anime to save it." />
       ) : (
         <FlatList
+          key="saved"
           data={bookmarks}
           numColumns={cols}
           keyExtractor={(b) => String(b.animeId)}

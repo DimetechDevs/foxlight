@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { Icon, IconName } from '@/components/icon';
+import { TAB_BAR_HEIGHT } from '@/components/tab-bar';
 import { getPlayback, playback, usePlayback } from '@/lib/playback';
 import { colors, radius, space } from '@/lib/theme';
 
@@ -15,7 +16,7 @@ const MIN_SCALE = 0.65;
 const MAX_SCALE = 1.6;
 const SIZE_STEPS = [0.75, 1, 1.45];
 const MARGIN = 12;
-const TAB_BAR = 64; // stay clear of the bottom tabs
+const TAB_BAR = TAB_BAR_HEIGHT + 8; // stay clear of the floating tab bar
 const SPRING = { damping: 20, stiffness: 220, mass: 0.7 };
 
 // Where the window was left, so it reappears in the same spot and size

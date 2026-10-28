@@ -13,6 +13,8 @@ export interface DownloadSegmentOptions {
   /** For EXT-X-BYTERANGE playlists */
   rangeStart?: number;
   rangeLength?: number;
+  /** Extra request headers, e.g. Referer, when fetching straight from a CDN */
+  headers?: Record<string, string>;
 }
 
 type Events = {

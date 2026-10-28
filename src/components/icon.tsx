@@ -9,6 +9,9 @@ import { BookmarkSimpleIcon } from 'phosphor-react-native/src/icons/BookmarkSimp
 import { BookmarksSimpleIcon } from 'phosphor-react-native/src/icons/BookmarksSimple';
 import { CaretDownIcon } from 'phosphor-react-native/src/icons/CaretDown';
 import { CaretRightIcon } from 'phosphor-react-native/src/icons/CaretRight';
+import { CaretUpIcon } from 'phosphor-react-native/src/icons/CaretUp';
+import { FolderOpenIcon } from 'phosphor-react-native/src/icons/FolderOpen';
+import { FolderSimpleIcon } from 'phosphor-react-native/src/icons/FolderSimple';
 import { CheckIcon } from 'phosphor-react-native/src/icons/Check';
 import { CheckCircleIcon } from 'phosphor-react-native/src/icons/CheckCircle';
 import { ClockIcon } from 'phosphor-react-native/src/icons/Clock';
@@ -85,6 +88,9 @@ const ICONS = {
   'arrow-back': [ArrowLeftIcon, 'bold'],
   'chevron-down': [CaretDownIcon, 'bold'],
   'chevron-forward': [CaretRightIcon, 'bold'],
+  'chevron-up': [CaretUpIcon, 'bold'],
+  folder: [FolderSimpleIcon, 'fill'],
+  'folder-open': [FolderOpenIcon, 'fill'],
   check: [CheckIcon, 'bold'],
   'checkmark-circle': [CheckCircleIcon, 'fill'],
   'alert-circle-outline': [WarningCircleIcon, 'duotone'],

@@ -67,6 +67,9 @@ class KitsuneVaultModule : Module() {
     val sourceIvHex = options["sourceIvHex"] as? String
     val rangeStart = (options["rangeStart"] as? Number)?.toLong()
     val rangeLength = (options["rangeLength"] as? Number)?.toLong()
+    // Extra request headers (e.g. Referer) for fetching straight from a CDN
+    @Suppress("UNCHECKED_CAST")
+    val headers = (options["headers"] as? Map<String, Any?>).orEmpty()
 
     val dest = File(Uri.parse(destUri).path ?: destUri)
     dest.parentFile?.mkdirs()
@@ -77,6 +80,9 @@ class KitsuneVaultModule : Module() {
       readTimeout = 45_000
       instanceFollowRedirects = true
       setRequestProperty("User-Agent", "KitsuneMobile/1.0")
+      for ((name, value) in headers) {
+        if (value is String) setRequestProperty(name, value)
+      }
       if (rangeStart != null && rangeLength != null) {
         setRequestProperty("Range", "bytes=$rangeStart-${rangeStart + rangeLength - 1}")
       }
