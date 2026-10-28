@@ -59,6 +59,15 @@ import { WifiHighIcon } from 'phosphor-react-native/src/icons/WifiHigh';
 import { XIcon } from 'phosphor-react-native/src/icons/X';
 import { XCircleIcon } from 'phosphor-react-native/src/icons/XCircle';
 import { XLogoIcon } from 'phosphor-react-native/src/icons/XLogo';
+import { BroomIcon } from 'phosphor-react-native/src/icons/Broom';
+import { ClockCounterClockwiseIcon } from 'phosphor-react-native/src/icons/ClockCounterClockwise';
+import { DatabaseIcon } from 'phosphor-react-native/src/icons/Database';
+import { HardDrivesIcon } from 'phosphor-react-native/src/icons/HardDrives';
+import { HeadphonesIcon } from 'phosphor-react-native/src/icons/Headphones';
+import { HighDefinitionIcon } from 'phosphor-react-native/src/icons/HighDefinition';
+import { PlugsIcon } from 'phosphor-react-native/src/icons/Plugs';
+import { SubtitlesIcon } from 'phosphor-react-native/src/icons/Subtitles';
+import { ArrowSquareOutIcon } from 'phosphor-react-native/src/icons/ArrowSquareOut';
 import { ColorValue, Text, View } from 'react-native';
 
 // One icon vocabulary for the whole app (Phosphor). Outline names render "bold", their
@@ -131,6 +140,15 @@ const ICONS = {
   x: [XLogoIcon, 'fill'],
   email: [EnvelopeIcon, 'bold'],
   website: [GlobeIcon, 'bold'],
+  broom: [BroomIcon, 'bold'],
+  history: [ClockCounterClockwiseIcon, 'bold'],
+  database: [DatabaseIcon, 'bold'],
+  server: [HardDrivesIcon, 'bold'],
+  headphones: [HeadphonesIcon, 'bold'],
+  hd: [HighDefinitionIcon, 'bold'],
+  plugs: [PlugsIcon, 'bold'],
+  subtitles: [SubtitlesIcon, 'bold'],
+  external: [ArrowSquareOutIcon, 'bold'],
 } satisfies Record<string, [PhosphorIcon, IconWeight]>;
 
 export type IconName = keyof typeof ICONS | 'rewind-10' | 'fast-forward-10';
