@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Foxlight</title>
+  <meta name="description" content="Foxlight: our family's anime app for Android. Stream, download for offline, and pick up where you left off.">
+  <meta name="theme-color" content="#0B0B0D">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="icon.png">
+  <style>
+    :root {
+      --bg: #0B0B0D;
+      --surface: #131316;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.14);
+      --text: #EDEDEF;
+      --muted: #8B8B94;
+      --faint: #5E5E66;
+      --accent: #FF7A45;
+      --gutter: 20px;
+      --max: 1080px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    img { display: block; max-width: 100%; height: auto; }
+    a { color: inherit; }
+    h1, h2, h3 { margin: 0; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
+    p { margin: 0; text-wrap: pretty; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    .wrap {
+      max-width: var(--max);
+      margin: 0 auto;
+      padding-left: max(var(--gutter), env(safe-area-inset-left));
+      padding-right: max(var(--gutter), env(safe-area-inset-right));
+    }
+    .num { font-variant-numeric: tabular-nums; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+    /* ---------- top bar ---------- */
+    .bar {
+      position: sticky; top: 0; z-index: 10;
+      padding-top: env(safe-area-inset-top);
+      background: rgba(11, 11, 13, 0.8);
+      backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+    .bar .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; text-decoration: none; }
+    .logo img { width: 28px; height: 28px; border-radius: 8px; corner-shape: squircle; }
+    .bar nav { display: flex; align-items: center; gap: 4px; }
+    .bar nav a.link {
+      color: var(--muted); text-decoration: none; font-size: 14px;
+      padding: 0 12px; min-height: 44px; display: inline-flex; align-items: center;
+      transition: color 0.15s ease;
+    }
+    .bar nav a.link:hover { color: var(--text); }
+    @media (max-width: 599px) { .bar nav a.link { display: none; } }
+
+    /* ---------- buttons ---------- */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; padding: 0 18px; border-radius: 10px; corner-shape: squircle;
+      font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn svg { width: 18px; height: 18px; flex: none; }
+    .btn-primary { background: var(--accent); color: #140A05; }
+    .btn-primary:hover { background: #FF8D5E; }
+    .btn-secondary { border: 1px solid var(--line-strong); color: var(--text); }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.04); }
+    .btn-sm { min-height: 36px; padding: 0 14px; font-size: 14px; }
+    /* keep a 44px tap area around the small top-bar button */
+    .btn-sm { position: relative; }
+    .btn-sm::before { content: ""; position: absolute; inset: -4px 0; }
+
+    /* ---------- hero ---------- */
+    .hero { padding: 88px 0 0; text-align: center; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13px; color: var(--muted);
+      border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px;
+    }
+    .tag i { width: 6px; height: 6px; border-radius: 50%; background: #3DDC84; }
+    .hero h1 { font-size: clamp(38px, 6.4vw, 64px); margin-top: 24px; letter-spacing: -0.035em; }
+    .hero .lead {
+      color: var(--muted); font-size: clamp(17px, 2vw, 19px);
+      max-width: 36em; margin: 20px auto 0;
+    }
+    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 32px; }
+    .meta { color: var(--faint); font-size: 13px; margin-top: 16px; }
+
+    .gallery {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+      max-width: 880px; margin: 64px auto 0;
+      /* screenshots fade into the page instead of ending on a hard edge */
+      -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent);
+      mask-image: linear-gradient(to bottom, #000 62%, transparent);
+    }
+    .gallery > :nth-child(3) { display: none; }
+    @media (min-width: 720px) {
+      .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+      .gallery > :nth-child(3) { display: block; }
+      .gallery > :nth-child(2) { transform: translateY(-24px); }
+    }
+
+    /* ---------- screenshots ---------- */
+    .shot {
+      all: unset; display: block; cursor: zoom-in; min-width: 0;
+      border-radius: 22px; corner-shape: squircle;
+    }
+    .shot img {
+      width: 100%; aspect-ratio: 720 / 1345; object-fit: cover;
+      border-radius: 22px; corner-shape: squircle;
+      background: var(--surface);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
+    .shot.landscape img { aspect-ratio: 1400 / 681; border-radius: 14px; }
+    .shot:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+    /* ---------- sections ---------- */
+    section { padding: 112px 0 0; }
+    .label { font-size: 13px; color: var(--muted); letter-spacing: 0.02em; }
+    .label b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+    .title { font-size: clamp(28px, 4vw, 40px); margin-top: 12px; }
+    .intro { color: var(--muted); max-width: 38em; margin-top: 14px; font-size: 17px; }
+
+    /* install steps */
+    .steps { display: grid; margin-top: 48px; border-top: 1px solid var(--line); counter-reset: step; }
+    .step { padding: 28px 0; border-bottom: 1px solid var(--line); }
+    @media (min-width: 760px) {
+      .steps { grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); }
+      .step { padding: 28px 32px 32px 0; border-bottom: 0; }
+      .step + .step { padding-left: 32px; border-left: 1px solid var(--line); }
+    }
+    .step::before {
+      counter-increment: step; content: "0" counter(step);
+      display: block; color: var(--faint); font-size: 13px; margin-bottom: 16px;
+      font-variant-numeric: tabular-nums;
+    }
+    .step h3 { font-size: 17px; letter-spacing: -0.01em; }
+    .step p { color: var(--muted); font-size: 15px; margin-top: 8px; }
+    .step strong { color: var(--text); font-weight: 600; }
+
+    /* features */
+    .features { margin-top: 32px; }
+    .feature {
+      display: grid; gap: 40px; align-items: center;
+      padding: 72px 0; border-top: 1px solid var(--line);
+      scroll-margin-top: 72px;
+    }
+    .feature:first-child { border-top: 0; padding-top: 40px; }
+    .feature > * { min-width: 0; }
+    @media (min-width: 860px) {
+      .feature { grid-template-columns: 5fr 7fr; gap: 72px; }
+      .feature.wide { grid-template-columns: 1fr; gap: 40px; }
+      .feature.wide .copy { max-width: 560px; }
+    }
+    .feature h3 { font-size: clamp(22px, 2.8vw, 28px); margin-top: 8px; }
+    .feature .copy > p { color: var(--muted); margin-top: 12px; font-size: 16px; }
+    .points { margin-top: 24px; border-top: 1px solid var(--line); }
+    .points li {
+      padding: 12px 0; border-bottom: 1px solid var(--line);
+      font-size: 15px; color: #C9C9CF;
+    }
+    .points em { font-style: normal; color: var(--text); }
+    .shots {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 260px));
+      gap: 20px; justify-content: center;
+    }
+    .shots.single { grid-template-columns: minmax(0, 280px); }
+    .shots.landscape { grid-template-columns: 1fr; gap: 28px; }
+    @media (min-width: 760px) { .shots.landscape { grid-template-columns: 1fr 1fr; gap: 20px; } }
+    figure { margin: 0; min-width: 0; }
+    figcaption { color: var(--faint); font-size: 13px; margin-top: 12px; }
+
+    /* faq */
+    .faq-grid { display: grid; gap: 40px; }
+    @media (min-width: 860px) { .faq-grid { grid-template-columns: 5fr 7fr; gap: 72px; } }
+    .faq { border-top: 1px solid var(--line); }
+    details { border-bottom: 1px solid var(--line); }
+    summary {
+      cursor: pointer; list-style: none; min-height: 60px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      font-weight: 500; font-size: 16px;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: ""; flex: none; width: 10px; height: 10px; margin-right: 4px;
+      border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);
+      transform: translateY(-3px) rotate(45deg); transition: transform 0.2s ease;
+    }
+    details[open] summary::after { transform: translateY(2px) rotate(-135deg); }
+    details p { color: var(--muted); padding: 0 32px 20px 0; font-size: 15px; }
+
+    /* closing call to action */
+    .closing { text-align: center; padding: 112px 0 96px; }
+    .closing img { width: 56px; height: 56px; border-radius: 14px; corner-shape: squircle; margin: 0 auto 24px; }
+
+    footer { border-top: 1px solid var(--line); }
+    footer .wrap {
+      display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between;
+      color: var(--faint); font-size: 13px;
+      padding-top: 24px; padding-bottom: max(24px, env(safe-area-inset-bottom));
+    }
+    footer a { color: var(--muted); text-decoration: none; }
+    footer a:hover { color: var(--text); }
+
+    /* full-size screenshot viewer */
+    dialog { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; overflow: visible; }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.88); }
+    dialog img { max-width: 94vw; max-height: 84vh; width: auto; border-radius: 16px; margin: 0 auto; }
+    dialog form { display: flex; justify-content: center; margin-top: 14px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="bar">
+    <div class="wrap">
+      <a class="logo" href="#top" aria-label="Foxlight, back to top">
+        <img src="icon.png" width="28" height="28" alt="">
+        <span>Foxlight</span>
+      </a>
+      <nav aria-label="Page">
+        <a class="link" href="#features">Features</a>
+        <a class="link" href="#install">Install</a>
+        <a class="link" href="#faq">FAQ</a>
+        <a class="btn btn-primary btn-sm" href="Foxlight.apk" download data-apk>Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="hero">
+      <div class="wrap">
+        <span class="tag num"><i aria-hidden="true"></i><span data-tag>Android app for the family</span></span>
+        <h1>All our anime, in one place.</h1>
+        <p class="lead">Find a show, press play, and pick up right where you left off. Download episodes for trips and watch them with no internet at all.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="Foxlight.apk" download data-apk>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/></svg>
+            Download for Android
+          </a>
+          <a class="btn btn-secondary" href="#install">How to install</a>
+        </div>
+        <p class="meta num" data-meta>Free · Android 7 or newer · no account needed</p>
+
+        <div class="gallery">
+          <button class="shot" type="button" aria-label="View larger: home screen">
+            <img src="screenshots/home.jpg" width="720" height="1345" alt="Home screen with today's spotlight anime">
+          </button>
+          <button class="shot" type="button" aria-label="View larger: anime page">
+            <img src="screenshots/anime.jpg" width="720" height="1345" alt="Anime page with a Resume button and episodes">
+          </button>
+          <button class="shot" type="button" aria-label="View larger: downloads">
+            <img src="screenshots/downloads.jpg" width="720" height="1345" alt="Downloads grouped into folders per anime">
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <p class="label">Features</p>
+        <h2 class="title">Everything you need, nothing you don't.</h2>
+
+        <div class="features">
+          <article class="feature" id="home">
+            <div class="copy">
+              <p class="label"><b class="num">01</b>Home</p>
+              <h3>Your shows, ready when you open the app</h3>
+              <p>Open Foxlight and what you were watching is right there.</p>
+              <ul class="points">
+                <li>Today's spotlight, trending and all-time favourites</li>
+                <li>Continue watching from exactly where you stopped</li>
+                <li>Loads instantly, even before the internet catches up</li>
+              </ul>
+            </div>
+            <div class="shots">
+              <button class="shot" type="button" aria-label="View larger: home screen">
+                <img src="screenshots/home.jpg" width="720" height="1345" alt="Home screen spotlight" loading="lazy">
+              </button>
+              <button class="shot" type="button" aria-label="View larger: continue watching and trending">
+                <img src="screenshots/home-shelves.jpg" width="720" height="1345" alt="Continue watching and Trending now shelves" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article class="feature" id="search">
+            <div class="copy">
+              <p class="label"><b class="num">02</b>Search</p>
+              <h3>Search that forgives typos</h3>
+              <p>Type a few letters, or spell it wrong. Foxlight still finds it.</p>
+              <ul class="points">
+                <li>"frierne" finds <em>Frieren</em></li>
+                <li>Browse by genre or by year</li>
+                <li>Suggestions based on what you watch</li>
+              </ul>
+            </div>
+            <div class="shots">
+              <button class="shot" type="button" aria-label="View larger: search results with a typo">
+                <img src="screenshots/search-results.jpg" width="720" height="1345" alt="Searching frierne still shows Frieren" loading="lazy">
+              </button>
+              <button class="shot" type="button" aria-label="View larger: genre cards">
+                <img src="screenshots/genres.jpg" width="720" height="1345" alt="Genre cards with cover art" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article class="feature" id="anime">
+            <div class="copy">
+              <p class="label"><b class="num">03</b>Show pages</p>
+              <h3>Every episode in one place</h3>
+              <p>The story, the rating and the full episode list on a single page.</p>
+              <ul class="points">
+                <li>Switch between Sub (Japanese) and Dub (English)</li>
+                <li>One button to resume the next episode</li>
+                <li>Downloaded episodes are marked with a tick</li>
+              </ul>
+            </div>
+            <div class="shots single">
+              <button class="shot" type="button" aria-label="View larger: anime page">
+                <img src="screenshots/anime.jpg" width="720" height="1345" alt="Anime page with Resume episode 5 and downloaded episodes" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article class="feature wide" id="player">
+            <div class="copy">
+              <p class="label"><b class="num">04</b>Player</p>
+              <h3>A player made for the sofa</h3>
+              <p>Clear controls that get out of the way. Intros and endings skip themselves and the next episode starts on its own. Swipe on the left for brightness, on the right for volume, and double-tap a side to jump 10 seconds.</p>
+            </div>
+            <div class="shots landscape">
+              <figure>
+                <button class="shot landscape" type="button" aria-label="View larger: player controls">
+                  <img src="screenshots/player.jpg" width="1400" height="681" alt="Full-screen player with play, skip and seek controls" loading="lazy">
+                </button>
+                <figcaption>Full-screen controls</figcaption>
+              </figure>
+              <figure>
+                <button class="shot landscape" type="button" aria-label="View larger: brightness swipe">
+                  <img src="screenshots/player-gestures.jpg" width="1400" height="681" alt="Brightness level shown while swiping" loading="lazy">
+                </button>
+                <figcaption>Swipe for brightness and volume</figcaption>
+              </figure>
+            </div>
+          </article>
+
+          <article class="feature" id="mini-player">
+            <div class="copy">
+              <p class="label"><b class="num">05</b>Mini player</p>
+              <h3>Keep watching while you browse</h3>
+              <p>Leave the player and the video shrinks into a small window you can move anywhere.</p>
+              <ul class="points">
+                <li>Drag it around and pinch to resize</li>
+                <li>Picture-in-picture over other apps</li>
+                <li>Play and pause from the notification</li>
+              </ul>
+            </div>
+            <div class="shots single">
+              <button class="shot" type="button" aria-label="View larger: mini player">
+                <img src="screenshots/mini-player.jpg" width="720" height="1345" alt="Mini player floating over an anime page" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article class="feature" id="downloads">
+            <div class="copy">
+              <p class="label"><b class="num">06</b>Downloads</p>
+              <h3>Download for trips, watch offline</h3>
+              <p>Save episodes at the quality you choose, then watch with no internet.</p>
+              <ul class="points">
+                <li>Fast downloads, with live speed in the notification</li>
+                <li>A folder for every show, with Sub and Dub filters</li>
+                <li>Delete one episode or a whole season, always with a check first</li>
+                <li>Downloads play only inside Foxlight</li>
+              </ul>
+            </div>
+            <div class="shots">
+              <button class="shot" type="button" aria-label="View larger: downloads">
+                <img src="screenshots/downloads.jpg" width="720" height="1345" alt="Downloads grouped into folders per anime" loading="lazy">
+              </button>
+              <button class="shot" type="button" aria-label="View larger: selecting downloads to delete">
+                <img src="screenshots/downloads-select.jpg" width="720" height="1345" alt="Selecting a whole season of downloads to delete" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article class="feature" id="library">
+            <div class="copy">
+              <p class="label"><b class="num">07</b>Library &amp; settings</p>
+              <h3>Your history, your way</h3>
+              <p>Everything you've watched and saved, and settings in plain words.</p>
+              <ul class="points">
+                <li>Watch history and saved shows</li>
+                <li>Pick audio, subtitles and quality once</li>
+                <li>Download only on Wi-Fi to save mobile data</li>
+              </ul>
+            </div>
+            <div class="shots">
+              <button class="shot" type="button" aria-label="View larger: library">
+                <img src="screenshots/library.jpg" width="720" height="1345" alt="Library with watch history" loading="lazy">
+              </button>
+              <button class="shot" type="button" aria-label="View larger: settings">
+                <img src="screenshots/settings.jpg" width="720" height="1345" alt="Settings page" loading="lazy">
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap">
+        <p class="label">Install</p>
+        <h2 class="title">Three steps, then you're watching.</h2>
+        <p class="intro">Foxlight isn't on the Play Store. It comes straight from this page, so your phone asks once whether it's OK to install it.</p>
+        <ol class="steps" role="list" style="padding: 0; margin-bottom: 0; list-style: none">
+          <li class="step">
+            <h3>Download</h3>
+            <p>Open this page on your Android phone while on the home Wi-Fi, and tap <strong>Download for Android</strong>.</p>
+          </li>
+          <li class="step">
+            <h3>Allow the install</h3>
+            <p>Open the file. If the phone says it can't install apps from this source, tap <strong>Settings</strong>, turn on <strong>Allow from this source</strong>, then go back.</p>
+          </li>
+          <li class="step">
+            <h3>Open Foxlight</h3>
+            <p>Tap <strong>Install</strong>, then <strong>Open</strong>. No sign-up, no password, nothing to set up.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="wrap faq-grid">
+        <div>
+          <p class="label">FAQ</p>
+          <h2 class="title">Good to know.</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Does it cost anything?</summary>
+            <p>No. It's free, with no ads and no account.</p>
+          </details>
+          <details>
+            <summary>How do I update to a new version?</summary>
+            <p>Download it again from this page and install it over the old one. Your history, saved shows and downloads stay.</p>
+          </details>
+          <details>
+            <summary>Does it work on iPhone?</summary>
+            <p>Not yet. Foxlight is Android only for now.</p>
+          </details>
+          <details>
+            <summary>My phone warned me about the app. Is that normal?</summary>
+            <p>Yes. Android warns about any app that doesn't come from the Play Store. Foxlight comes from our home network, so it's fine to allow it.</p>
+          </details>
+          <details>
+            <summary>The download button doesn't work.</summary>
+            <p>Make sure you're on the home Wi-Fi: this page and the app file are only available at home. Then try again.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <div class="closing">
+      <div class="wrap">
+        <img src="icon.png" width="56" height="56" alt="">
+        <h2 class="title">Ready to watch?</h2>
+        <p class="intro" style="margin-left: auto; margin-right: auto">Grab the app and you'll be watching in a minute.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="Foxlight.apk" download data-apk>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/></svg>
+            Download for Android
+          </a>
+        </div>
+        <p class="meta num" data-meta>Free · Android 7 or newer · no account needed</p>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Foxlight · for family use</span>
+      <span>By Denard Dimetech · <a href="https://dimetechsolutions.tech">dimetechsolutions.tech</a></span>
+    </div>
+  </footer>
+
+
+  <dialog id="viewer" aria-label="Screenshot">
+    <img alt="">
+    <form method="dialog"><button class="btn btn-secondary" style="background: var(--bg)" autofocus>Close</button></form>
+  </dialog>
+
+  <script>
+    // Version and size come from version.json, written when the APK is published
+    fetch('version.json', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v) => {
+        if (!v) return;
+        const size = v.bytes ? ' · ' + (v.bytes / 1048576).toFixed(0) + ' MB' : '';
+        document.querySelectorAll('[data-meta]').forEach((el) => (el.textContent = 'Free · Android 7 or newer' + size));
+        document.querySelector('[data-tag]').textContent = 'Version ' + v.version + ' is out';
+        if (v.file) document.querySelectorAll('[data-apk]').forEach((a) => a.setAttribute('href', v.file));
+      })
+      .catch(() => {});
+
+    // Tap a screenshot to see it full size; Esc, the Close button or a tap outside closes it
+    const viewer = document.getElementById('viewer');
+    const big = viewer.querySelector('img');
+    let opener = null;
+    document.querySelectorAll('button.shot').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const img = btn.querySelector('img');
+        big.src = img.src;
+        big.alt = img.alt;
+        opener = btn;
+        viewer.showModal();
+      });
+    });
+    viewer.addEventListener('click', (e) => { if (e.target === viewer) viewer.close(); });
+    viewer.addEventListener('close', () => opener && opener.focus());
+  </script>
+</body>
+</html>

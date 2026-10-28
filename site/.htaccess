@@ -1,0 +1,9 @@
+# Lets Android recognise the download as an installable app
+AddType application/vnd.android.package-archive .apk
+<FilesMatch "\.apk$">
+  Header set Content-Disposition "attachment; filename=Foxlight.apk"
+</FilesMatch>
+# The version and APK change with every release
+<FilesMatch "^(version\.json|Foxlight\.apk)$">
+  Header set Cache-Control "no-cache"
+</FilesMatch>

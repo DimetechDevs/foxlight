@@ -48,3 +48,7 @@ example
 # Native module build output
 modules/*/android/build/
 modules/*/android/.cxx/
+
+# Website build output (scripts/publish-site.ps1)
+site/Foxlight.apk
+site/version.json
