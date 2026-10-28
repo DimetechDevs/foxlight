@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import { Media, Page } from './api';
+import { fuzzySearch } from './fuzzy-search';
 
 // Discovery straight from AniList's public API: genre + year filters work with any
 // Kitsune server (older ones can't filter by year).
@@ -31,13 +32,12 @@ export const GENRES = [
 const THIS_YEAR = new Date().getFullYear();
 export const YEARS = Array.from({ length: THIS_YEAR - 1999 }, (_, i) => THIS_YEAR - i);
 
-const QUERY = `
-query ($page: Int, $perPage: Int, $search: String, $genres: [String], $year: Int, $sort: [MediaSort]) {
-  Page(page: $page, perPage: $perPage) {
-    pageInfo { hasNextPage }
-    media(type: ANIME, isAdult: false, search: $search, genre_in: $genres, seasonYear: $year, sort: $sort) {
+/** Media fields used by every AniList list query (search, browse, fuzzy search) */
+export const MEDIA_FIELDS = `
       id
       title { romaji english native }
+      synonyms
+      popularity
       coverImage { large extraLarge color }
       bannerImage
       format
@@ -48,7 +48,13 @@ query ($page: Int, $perPage: Int, $search: String, $genres: [String], $year: Int
       status
       averageScore
       genres
-      nextAiringEpisode { episode airingAt timeUntilAiring }
+      nextAiringEpisode { episode airingAt timeUntilAiring }`;
+
+const QUERY = `
+query ($page: Int, $perPage: Int, $search: String, $genres: [String], $year: Int, $sort: [MediaSort]) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo { hasNextPage }
+    media(type: ANIME, isAdult: false, search: $search, genre_in: $genres, seasonYear: $year, sort: $sort) {${MEDIA_FIELDS}
     }
   }
 }`;
@@ -84,7 +90,8 @@ export async function browse(filters: BrowseFilters, page = 1, perPage = 24): Pr
 export function useBrowse(filters: BrowseFilters, enabled = true) {
   return useQuery({
     queryKey: ['browse', filters.search ?? '', filters.genre ?? '', filters.year ?? 0],
-    queryFn: () => browse(filters),
+    // Typed text goes through the forgiving search (partial words, typos); browsing doesn't
+    queryFn: () => (filters.search ? fuzzySearch(filters) : browse(filters)),
     enabled,
     staleTime: 30 * 60_000,
   });
