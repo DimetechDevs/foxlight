@@ -1,4 +1,4 @@
-# Copies the latest build (.\Kitsune.apk) into site\ as Foxlight.apk, writes site\version.json,
+# Copies the current build (.\foxlight_v<version>.apk) into site\ as Foxlight.apk, writes site\version.json,
 # and mirrors site\ to the XAMPP folder so family phones on the home Wi-Fi can download it.
 #
 #   .\scripts\publish-site.ps1                      # -> C:\xampp\htdocs\foxlight
@@ -13,10 +13,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $site = Join-Path $project 'site'
-$apk = Join-Path $project 'Kitsune.apk'
-if (-not (Test-Path $apk)) { throw 'Kitsune.apk not found. Run .\build-apk.ps1 first.' }
 
 $version = (Get-Content (Join-Path $project 'app.json') -Raw | ConvertFrom-Json).expo.version
+$apk = Join-Path $project "foxlight_v$version.apk"
+if (-not (Test-Path $apk)) { throw "foxlight_v$version.apk not found. Run .\build-apk.ps1 first." }
 Copy-Item $apk (Join-Path $site 'Foxlight.apk') -Force
 $bytes = (Get-Item $apk).Length
 $json = '{ "version": "' + $version + '", "bytes": ' + $bytes + ', "file": "Foxlight.apk", "published": "' + (Get-Date -Format 'yyyy-MM-dd') + '" }'

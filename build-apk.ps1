@@ -1,4 +1,4 @@
-# Builds a standalone release APK (arm64) and copies it to .\Kitsune.apk
+# Builds a standalone release APK (arm64) and copies it to .\foxlight_v<version>.apk (e.g. foxlight_v1.0.26.apk)
 #
 # Native modules (Reanimated, Gesture Handler, ...) generate build paths longer than
 # Windows' classic 260-char limit. That needs two things:
@@ -59,5 +59,6 @@ if ($gradleExit -ne 0) {
   throw "Gradle failed with exit code $gradleExit (version left at $previousVersion)"
 }
 
-Copy-Item "$project\android\app\build\outputs\apk\release\app-release.apk" "$project\Kitsune.apk" -Force
-Write-Host "APK ready: $project\Kitsune.apk (version $($next[0]))"
+$apkOut = "$project\foxlight_v$($next[0]).apk"
+Copy-Item "$project\android\app\build\outputs\apk\release\app-release.apk" $apkOut -Force
+Write-Host "APK ready: $apkOut"

@@ -39,8 +39,8 @@ Requirements: Windows with long paths enabled, Android Studio (JBR), and SDK CMa
 
 ```powershell
 npm install
-.\build-apk.ps1              # bumps the version, builds a release APK -> .\Kitsune.apk
-adb install -r Kitsune.apk   # or install over wireless adb
+.\build-apk.ps1                       # bumps the version, builds a release APK -> .\foxlight_v<version>.apk
+adb install -r foxlight_v1.0.26.apk   # or install over wireless adb
 ```
 
 ## Family download page
@@ -48,7 +48,7 @@ adb install -r Kitsune.apk   # or install over wireless adb
 `site/` is a one-page website (features, screenshots, install steps and a download button) meant to be hosted on the home network, for example with XAMPP.
 
 ```powershell
-.\scripts\publish-site.ps1   # copies Kitsune.apk -> site\Foxlight.apk, writes site\version.json,
+.\scripts\publish-site.ps1   # copies foxlight_v<version>.apk -> site\Foxlight.apk, writes site\version.json,
                              # and mirrors site\ to C:\xampp\htdocs\foxlight
 ```
 
