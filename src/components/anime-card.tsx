@@ -5,6 +5,7 @@ import { FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { PressableScale } from '@/components/pressable-scale';
 import { Media, titleOf } from '@/lib/api';
+import { LEAN_SHELF } from '@/lib/memory';
 import { colors, radius, shadow, space } from '@/lib/theme';
 
 export function AnimeCard({ item, width = 128 }: { item: Media; width?: number }) {
@@ -47,6 +48,7 @@ export function Shelf({ items }: { items: Media[] }) {
       data={items}
       keyExtractor={(m) => String(m.id)}
       renderItem={({ item }) => <AnimeCard item={item} />}
+      {...LEAN_SHELF}
       // Room below for the card shadows
       contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.md, paddingBottom: space.sm }}
       showsHorizontalScrollIndicator={false}

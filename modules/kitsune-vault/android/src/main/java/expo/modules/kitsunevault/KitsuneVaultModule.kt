@@ -1,8 +1,11 @@
 package expo.modules.kitsunevault
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Process
 import android.provider.Settings
 import android.view.WindowManager
 import expo.modules.kotlin.exception.CodedException
@@ -11,15 +14,16 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 
 class HttpStatusException(status: Int) :
   CodedException("ERR_HTTP_$status", "Server returned HTTP $status", null)
@@ -39,20 +43,63 @@ class KitsuneVaultModule : Module() {
 
   fun emitAction(action: String) = sendEvent("onDownloadAction", mapOf("action" to action))
 
+  // One thread per parallel connection (the app allows up to 12), at background priority so
+  // downloading never competes with scrolling or the video player for the CPU
+  private val downloadPool = Executors.newFixedThreadPool(12) { task ->
+    Thread({
+      Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+      task.run()
+    }, "foxlight-download").apply { isDaemon = true }
+  }
+  private val downloadScope = CoroutineScope(downloadPool.asCoroutineDispatcher() + SupervisorJob())
+
   private val context
     get() = appContext.reactContext ?: throw VaultIOException("React context lost", null)
 
+  // React Native only reports memory warnings on iOS, so forward Android's trim requests to JS
+  @Suppress("DEPRECATION")
+  private val memoryCallbacks = object : ComponentCallbacks2 {
+    override fun onTrimMemory(level: Int) {
+      // Foreground "running" levels (5, 10, 15) are pressure; 20+ means the UI is hidden or we're backgrounded
+      if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+      val critical = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+      sendEvent("onMemoryPressure", mapOf("level" to level, "critical" to critical))
+    }
+
+    override fun onLowMemory() {
+      sendEvent("onMemoryPressure", mapOf("level" to 80, "critical" to true))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {}
+  }
+
   override fun definition() = ModuleDefinition {
     Name("KitsuneVault")
-    Events("onDownloadAction")
+    Events("onDownloadAction", "onMemoryPressure")
 
-    OnCreate { instance = this@KitsuneVaultModule }
-    OnDestroy { if (instance === this@KitsuneVaultModule) instance = null }
+    OnCreate {
+      instance = this@KitsuneVaultModule
+      appContext.reactContext?.applicationContext?.registerComponentCallbacks(memoryCallbacks)
+    }
+    OnDestroy {
+      appContext.reactContext?.applicationContext?.unregisterComponentCallbacks(memoryCallbacks)
+      downloadScope.cancel()
+      downloadPool.shutdownNow()
+      if (instance === this@KitsuneVaultModule) instance = null
+    }
 
-    // Runs off the JS thread. Returns the number of bytes written.
+    // Images live in GPU memory as hardware bitmaps, which are only freed once the Java object
+    // behind them is collected; this app's Java heap is small, so that rarely happens on its own
+    AsyncFunction("collectGarbage") {
+      Runtime.getRuntime().gc()
+    }
+
+    // Runs on the download pool, not Expo's shared queue: a segment holds its thread for the
+    // whole transfer, and on the shared queue every other library's async call (the video
+    // player, file system, images) would wait behind it. Returns the number of bytes written.
     AsyncFunction("downloadSegment") { options: Map<String, Any?> ->
       downloadSegment(options)
-    }
+    }.runOnQueue(downloadScope)
 
     Function("updateDownloadNotification") { title: String, text: String, progress: Int, subText: String? ->
       DownloadNotifications.update(context, NotificationState(title, text, progress, subText))
@@ -133,27 +180,37 @@ class KitsuneVaultModule : Module() {
       val status = connection.responseCode
       if (status !in 200..299) throw HttpStatusException(status)
 
-      var input: InputStream = connection.inputStream.buffered(64 * 1024)
       // Source stream is itself AES-128 encrypted: decrypt on the fly before re-encrypting with our key
-      if (!sourceKeyHex.isNullOrEmpty() && !sourceIvHex.isNullOrEmpty()) {
-        input = CipherInputStream(input, cipher(Cipher.DECRYPT_MODE, sourceKeyHex, sourceIvHex))
-      }
+      val decrypt =
+        if (!sourceKeyHex.isNullOrEmpty() && !sourceIvHex.isNullOrEmpty()) cipher(Cipher.DECRYPT_MODE, sourceKeyHex, sourceIvHex) else null
+      val encrypt = if (!keyHex.isNullOrEmpty() && !ivHex.isNullOrEmpty()) cipher(Cipher.ENCRYPT_MODE, keyHex, ivHex) else null
 
-      var output: OutputStream = FileOutputStream(part).buffered(64 * 1024)
-      if (!keyHex.isNullOrEmpty() && !ivHex.isNullOrEmpty()) {
-        output = CipherOutputStream(output, cipher(Cipher.ENCRYPT_MODE, keyHex, ivHex))
-      }
-
+      // Ciphers are fed whole 64 KB chunks into reused buffers: CipherInputStream works in
+      // 512-byte steps and allocates as it goes, which costs CPU and garbage at full speed.
+      // AES output is at most one block (plus padding) longer than its input.
       var total = 0L
-      input.use { inp ->
-        output.use { out ->
-          val buffer = ByteArray(64 * 1024)
+      val chunk = 64 * 1024
+      val buffer = ByteArray(chunk)
+      val plainBuf = ByteArray(chunk + 32)
+      val sealedBuf = ByteArray(chunk + 32)
+      connection.inputStream.use { inp ->
+        FileOutputStream(part).buffered(chunk).use { out ->
+          fun write(plain: ByteArray, length: Int) {
+            if (length <= 0) return
+            total += length
+            if (encrypt == null) {
+              out.write(plain, 0, length)
+            } else {
+              out.write(sealedBuf, 0, encrypt.update(plain, 0, length, sealedBuf, 0))
+            }
+          }
           while (true) {
             val read = inp.read(buffer)
             if (read < 0) break
-            out.write(buffer, 0, read)
-            total += read
+            if (decrypt == null) write(buffer, read) else write(plainBuf, decrypt.update(buffer, 0, read, plainBuf, 0))
           }
+          if (decrypt != null) write(plainBuf, decrypt.doFinal(plainBuf, 0))
+          if (encrypt != null) out.write(sealedBuf, 0, encrypt.doFinal(sealedBuf, 0))
         }
       }
       if (total == 0L) throw VaultIOException("Empty response", null)

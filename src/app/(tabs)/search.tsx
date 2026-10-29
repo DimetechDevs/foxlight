@@ -21,6 +21,7 @@ import {
   useSearchState,
   YEARS,
 } from '@/lib/browse';
+import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
 import { colors, radius, shadow, space } from '@/lib/theme';
 
 const COLS = 3;
@@ -63,6 +64,8 @@ export default function SearchScreen() {
   const results = useBrowse({ search: query.length >= 2 ? query : undefined, genre, year }, filtering);
   const skeleton = useDelayed(results.isLoading);
   const cardW = (width - space.lg * 2 - space.md * (COLS - 1)) / COLS;
+  // Left behind for a while: drop the covers (search text and filters are kept)
+  const alive = useKeepAlive();
 
   // A search counts as "used" once the user opens one of its results
   const remember = () => {
@@ -96,7 +99,7 @@ export default function SearchScreen() {
         ) : null}
       </View>
 
-      {filtering ? (
+      {!alive ? null : filtering ? (
         <>
           <FilterRows genre={genre} year={year} onGenre={setGenre} onYear={setYear} />
           {results.isLoading ? (
@@ -117,6 +120,7 @@ export default function SearchScreen() {
               numColumns={COLS}
               keyExtractor={(m) => String(m.id)}
               keyboardDismissMode="on-drag"
+              {...LEAN_LIST}
               columnWrapperStyle={{ gap: space.md }}
               contentContainerStyle={{ padding: space.lg, gap: space.lg }}
               renderItem={({ item }) => (

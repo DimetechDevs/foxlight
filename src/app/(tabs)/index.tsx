@@ -110,6 +110,11 @@ function Hero({ items, topInset }: { items: Media[]; topInset: number }) {
         data={slides}
         keyExtractor={(m) => String(m.id)}
         showsHorizontalScrollIndicator={false}
+        // Each slide is a near-full-screen image: keep only the neighbours of the visible one
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        removeClippedSubviews
         // Card-by-card paging with the next card peeking in, like the App Store
         snapToInterval={HERO_W + space.md}
         decelerationRate="fast"

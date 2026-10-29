@@ -22,6 +22,7 @@ import {
   storageUsed,
   useDownloads,
 } from '@/lib/downloads';
+import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
 import { colors, radius, shadow, space } from '@/lib/theme';
 
 type AudioFilter = 'all' | 'sub' | 'dub';
@@ -35,7 +36,9 @@ const continuous = Platform.OS === 'ios' ? ({ borderCurve: 'continuous' } as con
 
 export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
-  const entries = useDownloads((s) => s.entries);
+  // Left behind for a while: drop the covers and thumbnails
+  const alive = useKeepAlive();
+  const entries = useDownloads((s) => s.settled);
   const blocked = useDownloads((s) => s.blocked);
   const [, rerender] = useState(0);
   const refresh = () => rerender((n) => n + 1);
@@ -199,7 +202,7 @@ export default function DownloadsScreen() {
         </View>
       ) : null}
 
-      {counts.all > 0 && sections.length === 0 ? (
+      {!alive ? null : counts.all > 0 && sections.length === 0 ? (
         <Empty
           icon="download-outline"
           title={filter === 'dub' ? 'No dubbed downloads' : 'No subbed downloads'}
@@ -218,6 +221,7 @@ export default function DownloadsScreen() {
             return { ...sec, open, data: open ? sec.all : [] };
           })}
           keyExtractor={(e) => e.id}
+          {...LEAN_LIST}
           contentContainerStyle={{ padding: space.lg, paddingBottom: selecting ? 120 : space.xxl }}
           stickySectionHeadersEnabled={false}
           renderSectionHeader={({ section }) => {
@@ -387,7 +391,7 @@ function FolderHeader({
 }
 
 function EpisodeCard({
-  entry,
+  entry: settledEntry,
   last,
   selected,
   onSelect,
@@ -402,6 +406,8 @@ function EpisodeCard({
   onLongPress: () => void;
   onDelete: () => void;
 }) {
+  // The list redraws only when downloads start or finish; this row follows its own progress
+  const entry = useDownloads((s) => s.entries[settledEntry.id]) ?? settledEntry;
   const live = useDownloads((s) => (s.live?.id === entry.id ? s.live : null));
   const pct = entry.total > 0 ? entry.done / entry.total : 0;
   const done = entry.status === 'done';

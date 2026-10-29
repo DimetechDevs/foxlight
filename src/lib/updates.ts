@@ -4,8 +4,14 @@ import Constants from 'expo-constants';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking } from 'react-native';
 
-/** The download page; scripts/publish-site.ps1 writes version.json next to it */
+/** The download page the update card opens */
 export const UPDATE_SITE = 'https://foxlight.22web.org';
+
+/**
+ * Newest build's details, published by scripts/publish-release.ps1 to the public releases repo.
+ * The page host (InfinityFree) shows apps a JavaScript check instead of files, so it can't serve this.
+ */
+const VERSION_URL = 'https://raw.githubusercontent.com/DimetechDevs/foxlight-releases/main/version.json';
 
 export const installedVersion = Constants.expoConfig?.version ?? '0.0.0';
 
@@ -28,16 +34,16 @@ export function isNewer(candidate: string, current: string) {
   return false;
 }
 
-async function fetchLatestFrom(site: string): Promise<LatestRelease> {
+async function fetchLatest(): Promise<LatestRelease> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch(`${site}/version.json?t=${Date.now()}`, {
+    const res = await fetch(`${VERSION_URL}?t=${Date.now()}`, {
       signal: controller.signal,
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
     });
     if (!res.ok) throw new Error(`Update site returned ${res.status}`);
-    // Some free hosts answer non-browser requests with an HTML challenge page instead of the file
+    // Parse by hand so an HTML error page reads as "no version info" rather than a crash
     const text = await res.text();
     let data: unknown;
     try {
@@ -50,16 +56,6 @@ async function fetchLatestFrom(site: string): Promise<LatestRelease> {
     return data as LatestRelease;
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/** Free hosts don't always have HTTPS set up, so fall back to plain HTTP for the version check */
-async function fetchLatest(): Promise<LatestRelease> {
-  try {
-    return await fetchLatestFrom(UPDATE_SITE);
-  } catch (e) {
-    if (!UPDATE_SITE.startsWith('https://')) throw e;
-    return fetchLatestFrom(UPDATE_SITE.replace('https://', 'http://'));
   }
 }
 

@@ -9,6 +9,7 @@ import { ContinueCard, useRecentHistory } from '@/components/continue-watching';
 import { showToast } from '@/components/toast';
 import { Chip, Empty } from '@/components/ui';
 import { removeHistory, useLibrary } from '@/lib/library';
+import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
 import { colors, radius, space } from '@/lib/theme';
 
 export default function LibraryScreen() {
@@ -25,6 +26,8 @@ export default function LibraryScreen() {
   const cols = 3;
   const cardW = (width - space.lg * 2 - space.md * (cols - 1)) / cols;
   const wideW = width - space.lg * 2;
+  // Left behind for a while: drop the covers
+  const alive = useKeepAlive();
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top + space.md }}>
@@ -34,7 +37,7 @@ export default function LibraryScreen() {
         <Chip label={`Saved (${bookmarks.length})`} active={tab === 'saved'} onPress={() => setTab('saved')} />
       </View>
 
-      {tab === 'history' ? (
+      {!alive ? null : tab === 'history' ? (
         history.length === 0 ? (
           <Empty icon="time-outline" title="Nothing watched yet" hint="Episodes you watch show up here." />
         ) : (
@@ -44,6 +47,7 @@ export default function LibraryScreen() {
             key="history"
             data={history}
             keyExtractor={(e) => String(e.animeId)}
+            {...LEAN_LIST}
             contentContainerStyle={{ padding: space.lg, gap: space.lg }}
             renderItem={({ item }) => (
               <View>
@@ -71,6 +75,7 @@ export default function LibraryScreen() {
           data={bookmarks}
           numColumns={cols}
           keyExtractor={(b) => String(b.animeId)}
+          {...LEAN_LIST}
           columnWrapperStyle={{ gap: space.md }}
           contentContainerStyle={{ padding: space.lg, gap: space.lg }}
           renderItem={({ item }) => (
