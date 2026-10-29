@@ -43,16 +43,19 @@ npm install
 adb install -r foxlight_v1.0.26.apk   # or install over wireless adb
 ```
 
-## Family download page
+## Releases and the download page
 
-`site/` is a one-page website (features, screenshots, install steps and a download button) meant to be hosted on the home network, for example with XAMPP.
+APKs are published as GitHub Releases in the public [foxlight-releases](https://github.com/DimetechDevs/foxlight-releases) repo, together with a `version.json` describing the newest build. The app reads that file to show an "Update available" card, and the download page reads it for its Download buttons.
+
+`site/` is the one-page download website (features, screenshots, install steps), hosted at [foxlight.22web.org](https://foxlight.22web.org) and on the home XAMPP. It holds no APK: free hosts like InfinityFree cap files at 10 MB.
 
 ```powershell
-.\scripts\publish-site.ps1   # copies foxlight_v<version>.apk -> site\Foxlight.apk, writes site\version.json,
-                             # and mirrors site\ to C:\xampp\htdocs\foxlight
+.\build-apk.ps1                 # -> foxlight_v<version>.apk
+.\scripts\publish-release.ps1   # GitHub Release + version.json: this is what ships an update
+.\scripts\publish-site.ps1      # only when the page changes: mirrors site\ to C:\xampp\htdocs\foxlight
 ```
 
-With Apache running, family phones on the same Wi-Fi open `http://<this-PC's-IP>/foxlight/`. The APK and `version.json` are build outputs and are not committed.
+After a page change, upload the `site\` files to foxlight.22web.org as well.
 
 ## Credits
 

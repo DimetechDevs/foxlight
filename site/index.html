@@ -239,7 +239,7 @@
         <a class="link" href="#features">Features</a>
         <a class="link" href="#install">Install</a>
         <a class="link" href="#faq">FAQ</a>
-        <a class="btn btn-primary btn-sm" href="Foxlight.apk" download data-apk>Download</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/DimetechDevs/foxlight-releases/releases/latest" data-apk>Download</a>
       </nav>
     </div>
   </header>
@@ -251,7 +251,7 @@
         <h1>All our anime, in one place.</h1>
         <p class="lead">Find a show, press play, and pick up right where you left off. Download episodes for trips and watch them with no internet at all.</p>
         <div class="actions">
-          <a class="btn btn-primary" href="Foxlight.apk" download data-apk>
+          <a class="btn btn-primary" href="https://github.com/DimetechDevs/foxlight-releases/releases/latest" data-apk>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/></svg>
             Download for Android
           </a>
@@ -433,7 +433,7 @@
         <ol class="steps" role="list" style="padding: 0; margin-bottom: 0; list-style: none">
           <li class="step">
             <h3>Download</h3>
-            <p>Open this page on your Android phone while on the home Wi-Fi, and tap <strong>Download for Android</strong>.</p>
+            <p>Open this page on your Android phone and tap <strong>Download for Android</strong>.</p>
           </li>
           <li class="step">
             <h3>Allow the install</h3>
@@ -468,11 +468,11 @@
           </details>
           <details>
             <summary>My phone warned me about the app. Is that normal?</summary>
-            <p>Yes. Android warns about any app that doesn't come from the Play Store. Foxlight comes from our home network, so it's fine to allow it.</p>
+            <p>Yes. Android warns about any app that doesn't come from the Play Store. Foxlight comes straight from us, so it's fine to allow it.</p>
           </details>
           <details>
             <summary>The download button doesn't work.</summary>
-            <p>Make sure you're on the home Wi-Fi: this page and the app file are only available at home. Then try again.</p>
+            <p>Check that you're online, then try again. If it still won't start, open <a href="https://github.com/DimetechDevs/foxlight-releases/releases/latest">the releases page</a> and tap the <strong>.apk</strong> file under Assets.</p>
           </details>
         </div>
       </div>
@@ -484,7 +484,7 @@
         <h2 class="title">Ready to watch?</h2>
         <p class="intro" style="margin-left: auto; margin-right: auto">Grab the app and you'll be watching in a minute.</p>
         <div class="actions">
-          <a class="btn btn-primary" href="Foxlight.apk" download data-apk>
+          <a class="btn btn-primary" href="https://github.com/DimetechDevs/foxlight-releases/releases/latest" data-apk>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/></svg>
             Download for Android
           </a>
@@ -508,8 +508,8 @@
   </dialog>
 
   <script>
-    // Version and size come from version.json, written when the APK is published
-    fetch('version.json', { cache: 'no-store' })
+    // Version, size and the APK link come from the public releases repo (scripts/publish-release.ps1)
+    fetch('https://raw.githubusercontent.com/DimetechDevs/foxlight-releases/main/version.json', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((v) => {
         if (!v) return;

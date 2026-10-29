@@ -80,7 +80,7 @@ export default function SettingsScreen() {
   const masked = preset ? preset.private : true; // custom servers are masked too
   const serverName = preset?.label ?? 'Custom server';
 
-  const entries = useDownloads((s) => s.entries);
+  const entries = useDownloads((s) => s.settled);
   // Recomputed when downloads change
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const used = useMemo(() => storageUsed(), [entries]);
