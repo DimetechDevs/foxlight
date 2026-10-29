@@ -134,21 +134,51 @@ export interface LiveDownload {
 }
 let live: LiveDownload | null = null;
 
-type Snapshot = { entries: Record<string, DownloadEntry>; blocked: null | 'wifi' | 'offline'; live: LiveDownload | null };
-let snapshot: Snapshot = { entries, blocked, live };
+type Snapshot = {
+  entries: Record<string, DownloadEntry>;
+  /**
+   * The same entries, but replaced only when a download is added, starts, finishes, pauses,
+   * fails or is removed, never on progress ticks. Screens that only need to know what is
+   * downloaded read this, so a running download doesn't keep redrawing them.
+   */
+  settled: Record<string, DownloadEntry>;
+  blocked: null | 'wifi' | 'offline';
+  live: LiveDownload | null;
+};
+let settled = entries;
+let snapshot: Snapshot = { entries, settled, blocked, live };
 
 // ---------- store ----------
 
-function emit(persist = true) {
-  snapshot = { entries, blocked, live };
+let pendingEmit: ReturnType<typeof setTimeout> | null = null;
+
+function emit(save = true, progressOnly = false) {
+  if (pendingEmit) clearTimeout(pendingEmit);
+  pendingEmit = null;
+  if (!progressOnly) settled = entries;
+  snapshot = { entries, settled, blocked, live };
   listeners.forEach((l) => l());
-  if (persist) AsyncStorage.setItem(STORE_KEY, JSON.stringify(entries)).catch(() => {});
+  if (save) persist();
+}
+
+function persist() {
+  AsyncStorage.setItem(STORE_KEY, JSON.stringify(entries)).catch(() => {});
 }
 
 function patch(id: string, p: Partial<DownloadEntry>, persist = true) {
   if (!entries[id]) return;
   entries = { ...entries, [id]: { ...entries[id], ...p } };
   emit(persist);
+}
+
+/**
+ * Progress ticks: at full speed pieces finish many times a second, and redrawing every
+ * screen that shows downloads on each one adds up. Screens catch up at most 4 times a second.
+ */
+function patchProgress(id: string, p: Partial<DownloadEntry>) {
+  if (!entries[id]) return;
+  entries = { ...entries, [id]: { ...entries[id], ...p } };
+  if (!pendingEmit) pendingEmit = setTimeout(() => emit(false, true), 250);
 }
 
 export function useDownloads<T>(select: (s: Snapshot) => T): T {
@@ -570,8 +600,13 @@ async function fetchPieces(
         const eta = speed > 0 && avgPiece > 0 ? ((plan.pieces.length - done) * avgPiece) / speed : null;
         live = { id, phase: 'downloading', speed, eta };
         // Progress is cheap to show but not worth persisting on every segment
-        patch(id, { done, bytes }, done % 10 === 0);
+        patchProgress(id, { done, bytes });
+        if (done % 10 === 0) persist();
         updateNotification();
+        // Safety rail: stop before the phone runs out of space mid-episode (it resumes later)
+        if (done % 20 === 0 && Paths.availableDiskSpace < MIN_FREE_BYTES) {
+          failure = new Error('Storage almost full. Free up space, then resume.');
+        }
       } catch (e) {
         failure = e;
       }

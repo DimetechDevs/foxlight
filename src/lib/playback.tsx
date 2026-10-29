@@ -228,6 +228,13 @@ export function PlaybackHost() {
     p.timeUpdateEventInterval = 0.25;
     p.staysActiveInBackground = true; // keeps playing in picture-in-picture / with the screen off
     p.showNowPlayingNotification = true; // media controls in the notification shade & lock screen
+    // ExoPlayer's automatic buffer can grow past 100 MB at 1080p; ~30 s ahead is plenty to ride
+    // out a slow connection, and downloaded episodes read from disk anyway
+    p.bufferOptions = {
+      preferredForwardBufferDuration: 30,
+      minBufferForPlayback: 2,
+      maxBufferBytes: 48 * 1024 * 1024,
+    };
   });
 
   useEffect(() => {
@@ -255,7 +262,7 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   const dlId = downloadId(id, ep, audio);
   const download = useDownloads((s) => s.entries[dlId]);
   const isDownloaded = download?.status === 'done';
-  const allDownloads = useDownloads((s) => s.entries);
+  const allDownloads = useDownloads((s) => s.settled);
 
   const row = eps.data?.episodes.find((e) => e.number === ep);
   // Episode list for next/prev and the picker: from the server, or from downloads when offline

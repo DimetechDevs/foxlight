@@ -15,6 +15,7 @@ import { ToastHost } from '@/components/toast';
 import { loadSearchState } from '@/lib/browse';
 import { configureDownloads, initDownloads } from '@/lib/downloads';
 import { loadLibrary } from '@/lib/library';
+import { installMemoryRelief } from '@/lib/memory';
 import { PlaybackHost } from '@/lib/playback';
 import '@/lib/query-lifecycle';
 import { SettingsProvider, useSettings } from '@/lib/settings';
@@ -24,15 +25,23 @@ SplashScreen.preventAutoHideAsync();
 
 const CACHE_AGE = 3 * 24 * 60 * 60_000;
 
+// Pages nothing is showing are forgotten after a few minutes, so a long session doesn't keep
+// every episode list, stream and search it has ever seen in memory
 const queryClient = new QueryClient({
-  // gcTime must outlive the persisted cache, or restored data is dropped straight away
-  defaultOptions: { queries: { retry: 1, staleTime: 5 * 60_000, gcTime: CACHE_AGE } },
+  defaultOptions: { queries: { retry: 1, staleTime: 5 * 60_000, gcTime: 5 * 60_000 } },
 });
 
 // Home, search browsing and anime details are kept on the phone, so the app opens instantly
 // (even offline) and refreshes in the background. Episode lists and streams are not: they
 // are large and their links expire.
 const CACHED_QUERIES = new Set(['list', 'spotlight', 'browse', 'info', 'genre-covers']);
+// Only queries still in memory get saved, so gcTime is also how long each stays cached.
+// gcTime must outlive the persisted cache for Home's few lists, or restored data is dropped
+// straight away; anime pages and searches are kept only while recently used, so the saved
+// cache (and the memory it's parsed into at launch) stays small.
+for (const key of ['list', 'spotlight', 'genre-covers']) queryClient.setQueryDefaults([key], { gcTime: CACHE_AGE });
+for (const key of ['browse', 'info']) queryClient.setQueryDefaults([key], { gcTime: 60 * 60_000 });
+installMemoryRelief(queryClient, new Set(['list', 'spotlight', 'genre-covers']));
 const persister = createAsyncStoragePersister({
   storage: AsyncStorage,
   key: 'foxlight:query-cache',

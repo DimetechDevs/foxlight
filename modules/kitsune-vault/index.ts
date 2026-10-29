@@ -20,6 +20,11 @@ export interface DownloadSegmentOptions {
 type Events = {
   /** A button on the download notification was tapped */
   onDownloadAction(event: { action: 'pause' }): void;
+  /**
+   * Android asked the app to give memory back (ComponentCallbacks2.onTrimMemory).
+   * `critical` is set when the system is close to killing apps, or this one is in the background.
+   */
+  onMemoryPressure(event: { level: number; critical: boolean }): void;
 };
 
 declare class KitsuneVaultModule extends NativeModule<Events> {
@@ -29,6 +34,8 @@ declare class KitsuneVaultModule extends NativeModule<Events> {
   updateDownloadNotification(title: string, text: string, progress: number, subText: string | null): void;
   /** Removes it; optionally posts a "finished" notification. */
   stopDownloadNotification(doneTitle: string | null, doneText: string | null): void;
+  /** Runs Java garbage collection, so images that are no longer shown release their GPU memory */
+  collectGarbage(): Promise<void>;
   /** Media volume, 0–1 */
   getVolume(): number;
   setVolume(level: number): void;

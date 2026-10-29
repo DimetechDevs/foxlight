@@ -6,6 +6,7 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { PressableScale } from '@/components/pressable-scale';
 import { HistoryEntry, useLibrary } from '@/lib/library';
+import { LEAN_SHELF } from '@/lib/memory';
 import { colors, radius, shadow, space } from '@/lib/theme';
 
 export function openEpisode(e: Pick<HistoryEntry, 'animeId' | 'episode' | 'audio' | 'provider'>) {
@@ -59,6 +60,7 @@ export function ContinueShelf({ items }: { items: HistoryEntry[] }) {
       data={items}
       keyExtractor={(e) => String(e.animeId)}
       renderItem={({ item }) => <ContinueCard entry={item} />}
+      {...LEAN_SHELF}
       contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.md, paddingBottom: space.sm }}
       showsHorizontalScrollIndicator={false}
     />

@@ -18,6 +18,7 @@ import { recordGenres } from '@/lib/browse';
 import { toggleBookmark, useLibrary } from '@/lib/library';
 import { QualityOption, useQualities } from '@/lib/qualities';
 import { AudioPref, useSettings } from '@/lib/settings';
+import { LEAN_LIST, releaseImages } from '@/lib/memory';
 import { colors, radius, space } from '@/lib/theme';
 
 const PAGE = 50;
@@ -28,12 +29,14 @@ export default function AnimeScreen() {
   // Opened from a Downloads folder: downloaded episodes stand out, the rest are greyed out
   const fromDownloads = from === 'downloads';
   const insets = useSafeAreaInsets();
+  // Banner, poster and episode thumbnails: hand their memory back once the page closes
+  useEffect(() => () => releaseImages(), []);
   const { settings } = useSettings();
 
   const info = useInfo(id);
   const eps = useEpisodes(id);
 
-  const allDownloads = useDownloads((s) => s.entries);
+  const allDownloads = useDownloads((s) => s.settled);
   const saved = useMemo(() => Object.values(allDownloads).filter((d) => d.animeId === id), [allDownloads, id]);
   const isSaved = (n: number, a: AudioPref) => saved.some((d) => d.episode === n && d.audio === a && d.status === 'done');
 
@@ -311,6 +314,7 @@ export default function AnimeScreen() {
     <>
     <FlatList
       data={visible}
+      {...LEAN_LIST}
       keyExtractor={(e) => String(e.number)}
       ListHeaderComponent={header}
       ListFooterComponent={
