@@ -1,10 +1,10 @@
-// Apple-style dark palette: true black screen, grouped secondary/tertiary backgrounds,
-// one accent (system orange) reserved for interactive and selected things
+// Foxlight's navy palette: a dark navy screen with lighter grouped layers, and one accent
+// (orange) reserved for interactive and selected things
 export const colors = {
-  bg: '#000000',
-  surface: '#1C1C1E',
-  surfaceAlt: '#2C2C2E',
-  border: '#38383A',
+  bg: '#0E0F14',
+  surface: '#181A22',
+  surfaceAlt: '#232633',
+  border: '#2C2F3D',
   text: '#FFFFFF',
   muted: '#A1A1A8',
   fill: 'rgba(118,118,128,0.24)',

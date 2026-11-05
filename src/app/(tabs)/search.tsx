@@ -1,10 +1,11 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimeCard, Shelf } from '@/components/anime-card';
+import { BottomSheet } from '@/components/bottom-sheet';
 import { Icon } from '@/components/icon';
 import { PressableScale } from '@/components/pressable-scale';
 import { AnimeCardSkeleton, ShelfSkeleton, useDelayed } from '@/components/skeleton';
@@ -14,13 +15,17 @@ import {
   addRecentSearch,
   clearRecentSearches,
   GENRES,
+  POPULAR_TAGS,
   removeRecentSearch,
   topGenre,
   useBrowse,
+  useBrowseResults,
   useGenreCovers,
   useSearchState,
+  useTagCatalog,
   YEARS,
 } from '@/lib/browse';
+import { useSettings } from '@/lib/settings';
 import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
 import { colors, font, radius, shadow, space } from '@/lib/theme';
 
@@ -47,21 +52,62 @@ const GENRE_COLORS: Record<string, [string, string]> = {
   Thriller: ['#B24592', '#5E1B4F'],
 };
 
+/** Every AniList tag, grouped by category */
+function TagSheet({
+  visible,
+  adult,
+  selected,
+  onClose,
+  onPick,
+}: {
+  visible: boolean;
+  adult: boolean;
+  selected?: string;
+  onClose: () => void;
+  onPick: (tag: string) => void;
+}) {
+  const catalog = useTagCatalog(adult);
+  return (
+    <BottomSheet visible={visible} title="All tags" subtitle="Themes, settings and character types from AniList" onClose={onClose}>
+      {catalog.isLoading ? (
+        <ActivityIndicator color={colors.accent} style={{ marginVertical: space.xl }} />
+      ) : catalog.isError ? (
+        <ErrorBox message={(catalog.error as Error).message} onRetry={() => catalog.refetch()} />
+      ) : (
+        <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ paddingBottom: space.lg }}>
+          {(catalog.data ?? []).map((g) => (
+            <View key={g.category} style={{ marginBottom: space.lg }}>
+              <Text style={styles.tagCategory}>{g.category}</Text>
+              <View style={styles.tagWrap}>
+                {g.tags.map((t) => (
+                  <Chip key={t} label={t} active={selected === t} onPress={() => onPick(t)} />
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      )}
+    </BottomSheet>
+  );
+}
+
 export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState<string | undefined>();
+  const [tag, setTag] = useState<string | undefined>();
   const [year, setYear] = useState<number | undefined>();
+  const adult = useSettings().settings.showAdult;
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(text.trim()), 400);
     return () => clearTimeout(t);
   }, [text]);
 
-  const filtering = query.length >= 2 || !!genre || !!year;
-  const results = useBrowse({ search: query.length >= 2 ? query : undefined, genre, year }, filtering);
+  const filtering = query.length >= 2 || !!genre || !!tag || !!year;
+  const results = useBrowseResults({ search: query.length >= 2 ? query : undefined, genre, tag, year, adult }, filtering);
   const skeleton = useDelayed(results.isLoading);
   const cardW = (width - space.lg * 2 - space.md * (COLS - 1)) / COLS;
   // Left behind for a while: drop the covers (search text and filters are kept)
@@ -101,7 +147,7 @@ export default function SearchScreen() {
 
       {!alive ? null : filtering ? (
         <>
-          <FilterRows genre={genre} year={year} onGenre={setGenre} onYear={setYear} />
+          <FilterRows genre={genre} tag={tag} year={year} adult={adult} onGenre={setGenre} onTag={setTag} onYear={setYear} />
           {results.isLoading ? (
             skeleton ? (
               <View accessibilityLabel="Loading results" style={styles.grid}>
@@ -112,11 +158,11 @@ export default function SearchScreen() {
             ) : null
           ) : results.isError ? (
             <ErrorBox message={(results.error as Error).message} onRetry={() => results.refetch()} />
-          ) : !results.data?.results.length ? (
+          ) : !results.data?.length ? (
             <Empty icon="sad-outline" title="No matches" hint="Try another title, genre or year." />
           ) : (
             <FlatList
-              data={results.data.results}
+              data={results.data}
               numColumns={COLS}
               keyExtractor={(m) => String(m.id)}
               keyboardDismissMode="on-drag"
@@ -128,36 +174,72 @@ export default function SearchScreen() {
                   <AnimeCard item={item} width={cardW} />
                 </View>
               )}
+              // Keep loading as the end comes into view
+              onEndReachedThreshold={1.5}
+              onEndReached={() => {
+                if (results.hasNextPage && !results.isFetchingNextPage) results.fetchNextPage();
+              }}
+              ListFooterComponent={
+                results.isFetchingNextPage ? (
+                  <ActivityIndicator color={colors.accent} style={{ marginVertical: space.lg }} accessibilityLabel="Loading more" />
+                ) : undefined
+              }
             />
           )}
         </>
       ) : (
-        <Discover onSearch={setText} onGenre={setGenre} onYear={setYear} />
+        <Discover onSearch={setText} onGenre={setGenre} onTag={setTag} onYear={setYear} adult={adult} />
       )}
     </View>
   );
 }
 
-/** Genre + year selectors kept visible while filtering, so they can be combined. */
+/** Genre, tag and year selectors kept visible while filtering, so they can be combined. */
 function FilterRows({
   genre,
+  tag,
   year,
+  adult,
   onGenre,
+  onTag,
   onYear,
 }: {
   genre?: string;
+  tag?: string;
   year?: number;
+  adult: boolean;
   onGenre: (g?: string) => void;
+  onTag: (t?: string) => void;
   onYear: (y?: number) => void;
 }) {
+  const [allTags, setAllTags] = useState(false);
+  // A tag picked from the full list leads the row, so the active filter is always visible
+  const tags: string[] = tag && !(POPULAR_TAGS as readonly string[]).includes(tag) ? [tag, ...POPULAR_TAGS] : [...POPULAR_TAGS];
   return (
     <View style={{ gap: space.sm, paddingTop: space.md }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         <Chip label="All genres" active={!genre} onPress={() => onGenre(undefined)} />
-        {GENRES.map((g) => (
+        {(adult ? [...GENRES, 'Hentai'] : GENRES).map((g) => (
           <Chip key={g} label={g} active={genre === g} onPress={() => onGenre(genre === g ? undefined : g)} />
         ))}
       </ScrollView>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <Chip label="All tags…" onPress={() => setAllTags(true)} />
+        <Chip label="Any tag" active={!tag} onPress={() => onTag(undefined)} />
+        {tags.map((t) => (
+          <Chip key={t} label={t} active={tag === t} onPress={() => onTag(tag === t ? undefined : t)} />
+        ))}
+      </ScrollView>
+      <TagSheet
+        visible={allTags}
+        adult={adult}
+        selected={tag}
+        onClose={() => setAllTags(false)}
+        onPick={(t) => {
+          onTag(t);
+          setAllTags(false);
+        }}
+      />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         <Chip label="Any year" active={!year} onPress={() => onYear(undefined)} />
         {YEARS.map((y) => (
@@ -171,19 +253,23 @@ function FilterRows({
 function Discover({
   onSearch,
   onGenre,
+  onTag,
   onYear,
+  adult,
 }: {
   onSearch: (q: string) => void;
   onGenre: (g: string) => void;
+  onTag: (t: string) => void;
   onYear: (y: number) => void;
+  adult: boolean;
 }) {
   const { width } = useWindowDimensions();
   const recent = useSearchState((s) => s.recent);
   const genreCounts = useSearchState((s) => s.genres);
   const favourite = useMemo(() => topGenre(genreCounts), [genreCounts]);
 
-  const forYou = useBrowse({ genre: favourite ?? 'Action' });
-  const thisYear = useBrowse({ year: THIS_YEAR });
+  const forYou = useBrowse({ genre: favourite ?? 'Action', adult });
+  const thisYear = useBrowse({ year: THIS_YEAR, adult });
   const covers = useGenreCovers();
   const forYouSkeleton = useDelayed(forYou.isLoading);
   const thisYearSkeleton = useDelayed(thisYear.isLoading);
@@ -262,6 +348,13 @@ function Discover({
         ))}
       </View>
 
+      <SectionTitle>Browse by tag</SectionTitle>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {POPULAR_TAGS.map((t) => (
+          <Chip key={t} label={t} onPress={() => onTag(t)} />
+        ))}
+      </ScrollView>
+
       <SectionTitle>Browse by year</SectionTitle>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {YEARS.map((y) => (
@@ -320,6 +413,8 @@ const styles = StyleSheet.create({
   input: { flex: 1, color: colors.text, fontSize: 16 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, rowGap: space.lg, padding: space.lg },
   chipRow: { paddingHorizontal: space.lg, gap: space.sm, paddingVertical: 4 },
+  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  tagCategory: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: space.sm },
   link: { color: colors.accent, fontSize: 14, fontWeight: '700' },
   recentRow: {
     flexDirection: 'row',

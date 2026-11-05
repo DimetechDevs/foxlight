@@ -1,5 +1,5 @@
 import type { Media, Page } from './api';
-import { browse, MEDIA_FIELDS } from './browse';
+import { browse, filterVariables, MEDIA_FIELDS, RESULTS_PAGE } from './browse';
 import type { BrowseFilters } from './browse';
 
 // Forgiving title search: "fad" finds "Fade to Black", "frierne" finds "Frieren".
@@ -16,24 +16,28 @@ type ScoredMedia = Media & { synonyms?: string[]; popularity?: number };
 export async function fuzzySearch(filters: BrowseFilters): Promise<Page<Media>> {
   const query = filters.search!.trim();
   const [direct, ids] = await Promise.all([
-    browse(filters, 1, 30).catch(() => null),
+    browse(filters, 1, RESULTS_PAGE).catch(() => null),
     kitsuIds(query).catch(() => null),
   ]);
 
   const extra = ids && (ids.anilist.length || ids.mal.length) ? await lookup(ids, filters).catch(() => []) : [];
   if (!direct && !extra.length) throw new Error('Search is unavailable right now');
 
+  // AniList's own hits matched a title or synonym, so they always count; Kitsu's extras can
+  // come from the synopsis, so only well-matching ones are kept
+  const directIds = new Set((direct?.results ?? []).map((m) => m.id));
   const byId = new Map<number, ScoredMedia>();
   for (const m of [...(direct?.results ?? []), ...extra] as ScoredMedia[]) byId.set(m.id, m);
 
   const q = normalize(query);
   const ranked = [...byId.values()]
     .map((m) => ({ m, score: bestScore(m, q) }))
-    .filter((r) => r.score >= MIN_SCORE)
+    .filter((r) => directIds.has(r.m.id) || r.score >= MIN_SCORE)
     .sort((a, b) => b.score - a.score || (b.m.popularity ?? 0) - (a.m.popularity ?? 0))
     .map((r) => r.m);
 
-  return { page: 1, hasNextPage: false, results: ranked };
+  // More pages continue AniList's search where the direct page left off
+  return { page: 1, hasNextPage: !!direct?.hasNextPage, results: ranked };
 }
 
 /** Kitsu full-text search → AniList ids (or MAL ids when Kitsu has no AniList mapping). */
@@ -66,10 +70,10 @@ async function kitsuIds(query: string) {
 /** One AniList request for both id lists, keeping the genre/year filters. */
 async function lookup(ids: { anilist: number[]; mal: number[] }, filters: BrowseFilters): Promise<Media[]> {
   const query = `
-query ($ids: [Int], $mal: [Int], $genres: [String], $year: Int) {
-  a: Page(perPage: 50) { media(type: ANIME, isAdult: false, id_in: $ids, genre_in: $genres, seasonYear: $year) {${MEDIA_FIELDS}
+query ($ids: [Int], $mal: [Int], $genres: [String], $tags: [String], $year: Int, $adult: Boolean) {
+  a: Page(perPage: 50) { media(type: ANIME, isAdult: $adult, id_in: $ids, genre_in: $genres, tag_in: $tags, seasonYear: $year) {${MEDIA_FIELDS}
   } }
-  b: Page(perPage: 50) { media(type: ANIME, isAdult: false, idMal_in: $mal, genre_in: $genres, seasonYear: $year) {${MEDIA_FIELDS}
+  b: Page(perPage: 50) { media(type: ANIME, isAdult: $adult, idMal_in: $mal, genre_in: $genres, tag_in: $tags, seasonYear: $year) {${MEDIA_FIELDS}
   } }
 }`;
   const res = await fetch(ANILIST, {
@@ -80,8 +84,7 @@ query ($ids: [Int], $mal: [Int], $genres: [String], $year: Int) {
       variables: {
         ids: ids.anilist.length ? ids.anilist : [0],
         mal: ids.mal.length ? ids.mal : [0],
-        genres: filters.genre ? [filters.genre] : undefined,
-        year: filters.year || undefined,
+        ...filterVariables(filters),
       },
     }),
   });

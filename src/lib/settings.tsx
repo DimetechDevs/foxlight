@@ -14,6 +14,12 @@ export interface Settings {
   wifiOnly: boolean;
   /** Pieces downloaded in parallel per episode */
   downloadConnections: number;
+  /** After a downloaded episode is watched: download the next one, remove the watched one */
+  smartDownloads: boolean;
+  /** Hidden menu in Settings, revealed by tapping Version seven times */
+  hiddenUnlocked: boolean;
+  /** Include 18+ anime in search and browse (they can be watched, never downloaded) */
+  showAdult: boolean;
 }
 
 export const SERVER_PRESETS = [
@@ -31,6 +37,9 @@ const DEFAULTS: Settings = {
   streamQuality: null,
   wifiOnly: true,
   downloadConnections: 6,
+  smartDownloads: false,
+  hiddenUnlocked: false,
+  showAdult: false,
 };
 
 const KEY = 'kitsune:settings';
