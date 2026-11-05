@@ -15,6 +15,8 @@ export interface DownloadSegmentOptions {
   rangeLength?: number;
   /** Extra request headers, e.g. Referer, when fetching straight from a CDN */
   headers?: Record<string, string>;
+  /** Groups segments (one tag per episode) for inflightBytes */
+  tag?: string;
 }
 
 type Events = {
@@ -30,6 +32,8 @@ type Events = {
 declare class KitsuneVaultModule extends NativeModule<Events> {
   /** Downloads and (optionally) re-encrypts one segment. Resolves with bytes written. */
   downloadSegment(options: DownloadSegmentOptions): Promise<number>;
+  /** Bytes received so far by this tag's segments that are still downloading */
+  inflightBytes(tag: string): number;
   /** Shows/updates the ongoing download notification (starts the foreground service). progress -1 = indeterminate */
   updateDownloadNotification(title: string, text: string, progress: number, subText: string | null): void;
   /** Removes it; optionally posts a "finished" notification. */

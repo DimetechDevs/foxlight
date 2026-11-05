@@ -434,7 +434,7 @@ function EpisodeCard({
   // The list redraws only when downloads start or finish; this row follows its own progress
   const entry = useDownloads((s) => s.entries[settledEntry.id]) ?? settledEntry;
   const live = useDownloads((s) => s.live[entry.id] ?? null);
-  const pct = entry.total > 0 ? entry.done / entry.total : 0;
+  const pct = live?.progress ?? (entry.total > 0 ? entry.done / entry.total : 0);
   const done = entry.status === 'done';
   const selecting = selected !== undefined;
   const preparing = entry.status === 'downloading' && (live?.phase === 'preparing' || entry.total === 0);
@@ -445,7 +445,9 @@ function EpisodeCard({
     : entry.status === 'downloading'
       ? preparing
         ? 'Preparing… finding a server'
-        : [
+        : live?.busy
+          ? `${Math.floor(pct * 100)}% · Server busy, resuming shortly`
+          : [
             `${Math.floor(pct * 100)}%`,
             live && live.speed > 0 ? formatSpeed(live.speed) : null,
             live?.eta != null ? formatEta(live.eta) : null,

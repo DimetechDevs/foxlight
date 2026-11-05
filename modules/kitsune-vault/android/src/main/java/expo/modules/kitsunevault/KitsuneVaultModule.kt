@@ -16,7 +16,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -52,6 +54,10 @@ class KitsuneVaultModule : Module() {
     }, "foxlight-download").apply { isDaemon = true }
   }
   private val downloadScope = CoroutineScope(downloadPool.asCoroutineDispatcher() + SupervisorJob())
+
+  // Bytes received so far by segments still downloading, per tag (one tag per episode), so
+  // progress can move while large segments are in flight instead of jumping when they finish
+  private val inflight = ConcurrentHashMap<String, AtomicLong>()
 
   private val context
     get() = appContext.reactContext ?: throw VaultIOException("React context lost", null)
@@ -100,6 +106,10 @@ class KitsuneVaultModule : Module() {
     AsyncFunction("downloadSegment") { options: Map<String, Any?> ->
       downloadSegment(options)
     }.runOnQueue(downloadScope)
+
+    Function("inflightBytes") { tag: String ->
+      inflight[tag]?.get()?.toDouble() ?: 0.0
+    }
 
     Function("updateDownloadNotification") { title: String, text: String, progress: Int, subText: String? ->
       DownloadNotifications.update(context, NotificationState(title, text, progress, subText))
@@ -158,6 +168,8 @@ class KitsuneVaultModule : Module() {
     // Extra request headers (e.g. Referer) for fetching straight from a CDN
     @Suppress("UNCHECKED_CAST")
     val headers = (options["headers"] as? Map<String, Any?>).orEmpty()
+    val counter = (options["tag"] as? String)?.let { inflight.getOrPut(it) { AtomicLong() } }
+    var counted = 0L
 
     val dest = File(Uri.parse(destUri).path ?: destUri)
     dest.parentFile?.mkdirs()
@@ -207,6 +219,8 @@ class KitsuneVaultModule : Module() {
           while (true) {
             val read = inp.read(buffer)
             if (read < 0) break
+            counter?.addAndGet(read.toLong())
+            counted += read
             if (decrypt == null) write(buffer, read) else write(plainBuf, decrypt.update(buffer, 0, read, plainBuf, 0))
           }
           if (decrypt != null) write(plainBuf, decrypt.doFinal(plainBuf, 0))
@@ -225,6 +239,8 @@ class KitsuneVaultModule : Module() {
       part.delete()
       throw VaultIOException(e.message ?: e.javaClass.simpleName, e)
     } finally {
+      // Once a segment is done (or failed) its bytes are counted by the caller, not here
+      counter?.addAndGet(-counted)
       connection.disconnect()
     }
   }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Foxlight",
     "slug": "kitsune-mobile",
-    "version": "1.0.36",
+    "version": "1.0.40",
     "orientation": "portrait",
     "icon": "./assets/images/kitsune-icon.png",
     "scheme": "kitsune",
@@ -15,7 +15,7 @@
         "foregroundImage": "./assets/images/kitsune-icon.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 37
+      "versionCode": 41
     },
     "plugins": [
       "expo-router",

@@ -134,6 +134,10 @@ export interface LiveDownload {
   speed: number;
   /** seconds left, when it can be estimated */
   eta: number | null;
+  /** 0–1 including pieces still arriving; steadier than finished pieces / total */
+  progress?: number;
+  /** The server asked us to slow down (HTTP 429); waiting before carrying on */
+  busy?: boolean;
 }
 let live: Record<string, LiveDownload> = {};
 
@@ -553,17 +557,20 @@ function updateNotification(force = false) {
   if (!force && now - lastNotified < 1000) return;
   lastNotified = now;
   const queued = Object.values(entries).filter((x) => x.status === 'queued' && !live[x.id]).length;
-  const done = items.reduce((n, x) => n + x.e.done, 0);
+  const done = items.reduce((n, x) => n + (x.l.progress != null ? x.l.progress * x.e.total : x.e.done), 0);
   const total = items.reduce((n, x) => n + x.e.total, 0);
   const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
   const speed = items.reduce((n, x) => n + x.l.speed, 0);
   const etas = items.map((x) => x.l.eta).filter((t): t is number => t != null);
   const preparing = items.every((x) => x.l.phase === 'preparing');
+  const busy = items.every((x) => x.l.busy);
   const first = items[0].e;
   const title = items.length === 1 ? `${first.animeTitle} · Episode ${first.episode}` : `Downloading ${items.length} episodes`;
   const text = preparing
     ? 'Preparing…'
-    : [`${pct}%`, speed > 0 ? formatSpeed(speed) : null, etas.length ? formatEta(Math.max(...etas)) : null]
+    : busy
+      ? `${pct}% · Server busy, resuming shortly`
+      : [`${pct}%`, speed > 0 ? formatSpeed(speed) : null, etas.length ? formatEta(Math.max(...etas)) : null]
         .filter(Boolean)
         .join(' · ');
   try {
@@ -609,10 +616,13 @@ async function runDownload(id: string, run: { stop: 'pause' | 'delete' | null })
       // Stream links expire; ask the server for fresh ones once, then continue where we left off
       if (!refreshed && status && [401, 403, 404, 410].includes(status)) {
         refreshed = true;
+        const t0 = Date.now();
+        console.warn(`[download] ${id}: HTTP ${status}, asking the server for fresh links`);
         const fresh = await buildPlan(id, dir, plan.provider, plan.quality);
         if (fresh.pieces.length !== plan.pieces.length || fresh.provider !== plan.provider) {
           wipePieces(dir); // different encode: start this episode over
         }
+        console.warn(`[download] ${id}: fresh links after ${Date.now() - t0}ms`);
         plan = fresh;
         writePlan(dir, plan);
         patch(id, { total: plan.pieces.length });
@@ -651,11 +661,72 @@ async function fetchPieces(
   // Rolling window of (time, bytes) for the speed readout
   const samples: { t: number; bytes: number }[] = [{ t: Date.now(), bytes }];
   setLive(id, { id, phase: 'downloading', speed: 0, eta: null });
+  const workers = Math.max(1, Math.min(12, config.connections));
+
+  // Speed, time left and progress count bytes of pieces still arriving too: large pieces take
+  // several seconds each, and counting only finished ones made progress stop, then jump
+  const refresh = () => {
+    let partial = 0;
+    try {
+      partial = Vault.inflightBytes(id);
+    } catch {}
+    const now = Date.now();
+    const seen = bytes + partial;
+    samples.push({ t: now, bytes: seen });
+    while (samples.length > 2 && now - samples[0].t > 8000) samples.shift();
+    const first = samples[0];
+    const speed = now > first.t ? Math.max(0, ((seen - first.bytes) * 1000) / (now - first.t)) : 0;
+    const avgPiece = done > 0 ? bytes / done : 0;
+    const arriving = avgPiece > 0 ? Math.min(partial / avgPiece, workers) : 0;
+    const progress = Math.min(0.999, (done + arriving) / plan.pieces.length);
+    const left = Math.max(0, plan.pieces.length * avgPiece - seen);
+    const eta = speed > 0 && avgPiece > 0 ? left / speed : null;
+    const busy = Date.now() < cooldownUntil;
+    live = { ...live, [id]: { id, phase: 'downloading', speed, eta: busy ? null : eta, progress, busy } };
+    if (!pendingEmit) pendingEmit = setTimeout(() => emit(false, true), 250);
+    updateNotification();
+  };
+  const ticker = setInterval(refresh, 1000);
+
+  // Servers that answer 429 (too many requests) get fewer parallel connections, then more again
+  // as pieces keep succeeding. Before, every connection backed off and retried in lockstep,
+  // which stalled the download for ~12s at a time.
+  let allowed = workers;
+  let streak = 0;
+  // While the server is limiting us, every connection waits out one shared cool-down that
+  // doubles each time (2s → 30s), instead of each giving up after a few quick retries
+  let cooldownUntil = 0;
+  let cooldownMs = 2000;
+  const throttle = () => {
+    const now = Date.now();
+    // Connections hitting the limit together share one cool-down
+    if (now < cooldownUntil) return cooldownUntil;
+    const next = Math.max(2, Math.ceil(allowed / 2));
+    console.warn(`[download] ${id}: server busy, waiting ${cooldownMs}ms with ${next} connections`);
+    allowed = next;
+    streak = 0;
+    cooldownUntil = now + cooldownMs;
+    cooldownMs = Math.min(30_000, cooldownMs * 2);
+    refresh();
+    return cooldownUntil;
+  };
+  const succeeded = () => {
+    cooldownMs = 2000;
+    if (allowed < workers && ++streak >= 12) {
+      allowed++;
+      streak = 0;
+    }
+  };
 
   // Workers never throw: they drain until done, stopped or failed, so that when this function
   // returns no native download is still writing in the background
-  const worker = async () => {
+  const worker = async (slot: number) => {
     while (queue.length && !failure && !run.stop) {
+      // Connections above the current allowance wait their turn
+      if (slot >= allowed || Date.now() < cooldownUntil) {
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
       const piece = queue.shift()!;
       const dest = new File(dir, piece.file);
       ensureDir(dest.parentDirectory);
@@ -663,7 +734,7 @@ async function fetchPieces(
         // Await first, then add: `bytes += await …` reads `bytes` before the await,
         // so parallel workers would overwrite each other's totals
         const fetchPiece = (useDirect: boolean) =>
-          withRetry(() =>
+          withRetry(throttle, () =>
             Vault.downloadSegment({
               url: useDirect ? piece.direct!.url : piece.url,
               headers: useDirect ? piece.direct!.headers : undefined,
@@ -674,15 +745,20 @@ async function fetchPieces(
               sourceIvHex: piece.sourceIvHex,
               rangeStart: piece.range?.start,
               rangeLength: piece.range?.length,
+              tag: id,
             }),
           );
         let written: number;
+        const started = Date.now();
         if (plan.direct && piece.direct) {
           try {
             written = await fetchPiece(true);
           } catch (e) {
-            if (httpStatusOf(e) === null) throw e;
+            // A 429 means "slow down", not "you're blocked": the proxy would get the same answer
+            const refused = httpStatusOf(e);
+            if (refused === null || refused === 429) throw e;
             // The CDN refused us (e.g. signed links tied to the server's IP): proxy from now on
+            console.warn(`[download] ${id}: CDN refused (${httpStatusOf(e)}), switching to the proxy`);
             plan.direct = false;
             writePlan(dir, plan);
             written = await fetchPiece(false);
@@ -692,18 +768,12 @@ async function fetchPieces(
         }
         bytes += written;
         done++;
-        const now = Date.now();
-        samples.push({ t: now, bytes });
-        while (samples.length > 2 && now - samples[0].t > 8000) samples.shift();
-        const first = samples[0];
-        const speed = now > first.t ? ((bytes - first.bytes) * 1000) / (now - first.t) : 0;
-        const avgPiece = done > 0 ? bytes / done : 0;
-        const eta = speed > 0 && avgPiece > 0 ? ((plan.pieces.length - done) * avgPiece) / speed : null;
-        live = { ...live, [id]: { id, phase: 'downloading', speed, eta } };
+        if (Date.now() - started > 20000) console.warn(`[download] ${id}: ${piece.file} took ${Date.now() - started}ms`);
         // Progress is cheap to show but not worth persisting on every segment
+        succeeded();
         patchProgress(id, { done, bytes });
         if (done % 10 === 0) persist();
-        updateNotification();
+        refresh();
         // Safety rail: stop before the phone runs out of space mid-episode (it resumes later)
         if (done % 20 === 0 && Paths.availableDiskSpace < MIN_FREE_BYTES) {
           failure = new Error('Storage almost full. Free up space, then resume.');
@@ -715,7 +785,11 @@ async function fetchPieces(
   };
 
   // Read per run, so a changed setting applies from the next episode (or resume)
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(12, config.connections)) }, worker));
+  try {
+    await Promise.all(Array.from({ length: workers }, (_, slot) => worker(slot)));
+  } finally {
+    clearInterval(ticker);
+  }
   patch(id, { done, bytes });
   if (run.stop) throw new Stopped();
   if (failure) throw failure;
@@ -725,17 +799,32 @@ function missingPieces(dir: Directory, plan: Plan) {
   return plan.pieces.filter((p) => !new File(dir, p.file).exists).length;
 }
 
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * Retries network errors and 5xx a few times. A 429 (too many requests) is waited out instead:
+ * onThrottle returns when the shared cool-down ends, for up to about two minutes in all.
+ */
+async function withRetry<T>(onThrottle: () => number, fn: () => Promise<T>): Promise<T> {
   const delays = [2000, 5000, 10000];
-  for (let attempt = 0; ; attempt++) {
+  let attempt = 0;
+  let throttled = 0;
+  for (;;) {
     try {
       return await fn();
     } catch (e) {
       const status = httpStatusOf(e);
-      // HTTP errors other than 5xx/429 won't fix themselves by retrying
-      const retryable = status === null || status >= 500 || status === 429;
+      if (status === 429 && throttled < 10) {
+        throttled++;
+        // A little spread, so the connections don't all hit the limit again at the same moment
+        const wait = Math.max(0, onThrottle() - Date.now()) + Math.random() * 1000;
+        await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
+      // HTTP errors other than 5xx won't fix themselves by retrying
+      const retryable = status === null || status >= 500;
       if (!retryable || attempt >= delays.length) throw e;
+      console.warn(`[download] retry ${attempt + 1} in ${delays[attempt]}ms after ${status ?? (e as Error)?.message}`);
       await new Promise((r) => setTimeout(r, delays[attempt]));
+      attempt++;
     }
   }
 }
