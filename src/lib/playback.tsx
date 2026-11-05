@@ -5,7 +5,18 @@ import { useVideoPlayer, VideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { candidateProviders, fetchWatch, Subtitle, titleOf, useEpisodes, useInfo, WatchData } from './api';
-import { downloadId, prepareOfflinePlayback, releaseOfflinePlayback, useDownloads } from './downloads';
+import { showToast } from '@/components/toast';
+
+import {
+  downloadId,
+  enqueueDownload,
+  getDownload,
+  keepWatched,
+  prepareOfflinePlayback,
+  releaseOfflinePlayback,
+  removeWatchedLater,
+  useDownloads,
+} from './downloads';
 import { getProgress, saveProgress } from './library';
 import { QualityOption, useQualities } from './qualities';
 import { AudioPref, useSettings } from './settings';
@@ -415,6 +426,33 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   const [upNext, setUpNext] = useState<number | null>(null);
   const hasNext = navIndex >= 0 && navIndex < nav.length - 1;
 
+  // Smart downloads: a downloaded episode watched to the end makes room for the next one
+  const smartHandled = useRef<string | null>(null);
+  const smartDownload = () => {
+    if (!settings.smartDownloads || !isDownloaded || smartHandled.current === dlId) return;
+    smartHandled.current = dlId;
+    const nextNumber = hasNext ? nav[navIndex + 1].number : null;
+    const nextRow = nextNumber != null ? eps.data?.episodes.find((e) => e.number === nextNumber) : undefined;
+    const queueNext = nextRow && !getDownload(downloadId(id, nextRow.number, audio));
+    if (nextRow && queueNext) {
+      enqueueDownload({
+        animeId: id,
+        animeTitle,
+        cover,
+        episode: nextRow.number,
+        episodeTitle: nextRow.title,
+        episodeImage: nextRow.image,
+        audio,
+        quality: download?.quality ?? settings.streamQuality ?? 720,
+      });
+    }
+    removeWatchedLater(dlId);
+    showToast(
+      queueNext ? `Removing episode ${ep} · downloading episode ${nextRow!.number}` : `Removing watched episode ${ep}`,
+      { label: 'Keep', onPress: () => keepWatched(dlId) },
+    );
+  };
+
   const save = (position: number, d: number) =>
     saveProgress({ animeId: id, title: animeTitle, cover, episode: ep, audio, provider: watch?.provider, position, duration: d });
 
@@ -444,12 +482,15 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   useEffect(() => {
     if (upNext === null) return;
     if (upNext <= 0) {
+      smartDownload();
       playback.next();
       return;
     }
     if (!isPlaying) return; // paused: hold the countdown
     const t = setTimeout(() => setUpNext((u) => (u === null ? null : u - 1)), 1000);
     return () => clearTimeout(t);
+    // smartDownload is rebuilt each render; it only needs to be current when the countdown ends
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upNext, isPlaying]);
 
   useEventListener(player, 'playToEnd', () => {
@@ -464,6 +505,7 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
       return;
     }
     save(d, d);
+    smartDownload();
     if (settings.autoNext && hasNext && !upNextCancelled.current) playback.next();
   });
 

@@ -120,7 +120,10 @@ const MIN_FREE_BYTES = 600 * 1024 * 1024;
 let entries: Record<string, DownloadEntry> = {};
 let config: Config = { serverUrl: '', quality: 720, wifiOnly: false, connections: 6 };
 let blocked: null | 'wifi' | 'offline' = null;
-let active: { id: string; stop: 'pause' | 'delete' | null } | null = null;
+type Run = { stop: 'pause' | 'delete' | null };
+/** Episodes downloading right now (at most MAX_PARALLEL), each with its own stop flag */
+const running = new Map<string, Run>();
+const MAX_PARALLEL = 2;
 const listeners = new Set<() => void>();
 
 /** Runtime-only info about the running download (never persisted). */
@@ -132,7 +135,7 @@ export interface LiveDownload {
   /** seconds left, when it can be estimated */
   eta: number | null;
 }
-let live: LiveDownload | null = null;
+let live: Record<string, LiveDownload> = {};
 
 type Snapshot = {
   entries: Record<string, DownloadEntry>;
@@ -143,7 +146,8 @@ type Snapshot = {
    */
   settled: Record<string, DownloadEntry>;
   blocked: null | 'wifi' | 'offline';
-  live: LiveDownload | null;
+  /** Keyed by download id, one per running episode */
+  live: Record<string, LiveDownload>;
 };
 let settled = entries;
 let snapshot: Snapshot = { entries, settled, blocked, live };
@@ -239,7 +243,7 @@ export async function initDownloads() {
 
   Network.addNetworkStateListener(() => pump());
   Vault.addListener('onDownloadAction', ({ action }) => {
-    if (action === 'pause' && active) pauseDownload(active.id);
+    if (action === 'pause') pauseAll();
   });
   pump();
   setTimeout(verifyFinished, 3000);
@@ -331,14 +335,16 @@ export function setEpisodeImage(id: string, url: string) {
 }
 
 export function pauseDownload(id: string) {
-  if (active?.id === id) active.stop = 'pause';
+  const run = running.get(id);
+  if (run) run.stop = 'pause';
   patch(id, { status: 'paused' });
 }
 
 export function resumeDownload(id: string) {
   // Paused a moment ago and still winding down: just cancel the pause
-  if (active?.id === id && active.stop === 'pause') {
-    active.stop = null;
+  const run = running.get(id);
+  if (run?.stop === 'pause') {
+    run.stop = null;
     patch(id, { status: 'downloading', error: undefined });
     return;
   }
@@ -346,9 +352,66 @@ export function resumeDownload(id: string) {
   pump();
 }
 
+const pendingRemoval = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Smart downloads: removes a watched episode after a grace period, so the person can still
+ * keep it (keepWatched) from the notice that announces the removal.
+ */
+export function removeWatchedLater(id: string, delayMs = 8000) {
+  keepWatched(id);
+  pendingRemoval.set(
+    id,
+    setTimeout(() => {
+      pendingRemoval.delete(id);
+      if (entries[id]?.status === 'done') deleteDownload(id);
+    }, delayMs),
+  );
+}
+
+export function keepWatched(id: string) {
+  const t = pendingRemoval.get(id);
+  if (t) clearTimeout(t);
+  pendingRemoval.delete(id);
+}
+
+/** Pauses everything running or waiting in the queue. */
+export function pauseAll() {
+  const ids = Object.values(entries)
+    .filter((e) => e.status === 'downloading' || e.status === 'queued')
+    .map((e) => e.id);
+  if (!ids.length) return;
+  const next = { ...entries };
+  for (const id of ids) {
+    const run = running.get(id);
+    if (run) run.stop = 'pause';
+    next[id] = { ...next[id], status: 'paused' };
+  }
+  entries = next;
+  emit();
+}
+
+/** Puts every paused download back in the queue, oldest first. */
+export function resumeAll() {
+  const next = { ...entries };
+  let changed = false;
+  for (const e of Object.values(entries)) {
+    if (e.status !== 'paused') continue;
+    const run = running.get(e.id);
+    if (run?.stop === 'pause') run.stop = null;
+    next[e.id] = { ...e, status: run ? 'downloading' : 'queued', error: undefined };
+    changed = true;
+  }
+  if (!changed) return;
+  entries = next;
+  emit();
+  pump();
+}
+
 /** Permanently removes the files and the key. */
 export async function deleteDownload(id: string) {
-  if (active?.id === id) active.stop = 'delete';
+  const run = running.get(id);
+  if (run) run.stop = 'delete';
   const { [id]: removed, ...rest } = entries;
   entries = rest;
   emit();
@@ -412,37 +475,46 @@ export function storageUsed() {
 // ---------- queue ----------
 
 async function pump() {
-  if (active || !config.serverUrl) return;
-  const next = Object.values(entries)
-    .filter((e) => e.status === 'queued')
-    .sort((a, b) => a.createdAt - b.createdAt)[0];
-
+  if (!config.serverUrl) return;
   const net = await Network.getNetworkStateAsync().catch(() => null);
+  // Picked after the await, so two overlapping pumps can't start the same episode
+  const waiting = Object.values(entries)
+    .filter((e) => e.status === 'queued' && !running.has(e.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+
   const offline = net?.isConnected === false;
   const wifiBlocked = config.wifiOnly && net?.type !== Network.NetworkStateType.WIFI;
-  const nextBlocked = !next ? null : offline ? 'offline' : wifiBlocked ? 'wifi' : null;
+  const nextBlocked = !waiting.length ? null : offline ? 'offline' : wifiBlocked ? 'wifi' : null;
   if (nextBlocked !== blocked) {
     blocked = nextBlocked;
     emit(false);
   }
-  if (!next || blocked || active) {
-    if (!active) finishNotification();
+  if (blocked || !waiting.length) {
+    if (!running.size) finishNotification();
     return;
   }
-
-  active = { id: next.id, stop: null };
-  const run = active;
-  setLive({ id: next.id, phase: 'preparing', speed: 0, eta: null });
-  try {
-    await runDownload(next.id, run);
-    if (entries[next.id]?.status === 'done') completedThisSession.push(entries[next.id]);
-  } catch (e: any) {
-    if (entries[next.id] && !run.stop) patch(next.id, { status: 'error', error: e?.message || 'Download failed' });
-  } finally {
-    active = null;
-    setLive(null);
-    pump();
+  for (const next of waiting) {
+    if (running.size >= MAX_PARALLEL) break;
+    start(next.id);
   }
+}
+
+function start(id: string) {
+  const run: Run = { stop: null };
+  running.set(id, run);
+  setLive(id, { id, phase: 'preparing', speed: 0, eta: null });
+  (async () => {
+    try {
+      await runDownload(id, run);
+      if (entries[id]?.status === 'done') completedThisSession.push(entries[id]);
+    } catch (e: any) {
+      if (entries[id] && !run.stop) patch(id, { status: 'error', error: e?.message || 'Download failed' });
+    } finally {
+      running.delete(id);
+      setLive(id, null);
+      pump();
+    }
+  })();
 }
 
 // ---------- live progress & notification ----------
@@ -450,8 +522,12 @@ async function pump() {
 let completedThisSession: DownloadEntry[] = [];
 let lastNotified = 0;
 
-function setLive(next: LiveDownload | null) {
-  live = next;
+function setLive(id: string, next: LiveDownload | null) {
+  if (next) live = { ...live, [id]: next };
+  else {
+    const { [id]: _gone, ...rest } = live;
+    live = rest;
+  }
   emit(false);
   updateNotification(true);
 }
@@ -467,29 +543,31 @@ export function formatEta(seconds: number) {
   return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m left`;
 }
 
-/** At most once a second, except for phase changes. */
+/** At most once a second, except for phase changes. One notification covers every running episode. */
 function updateNotification(force = false) {
-  if (!live) return;
+  const items = Object.values(live)
+    .map((l) => ({ l, e: entries[l.id] }))
+    .filter((x) => x.e);
+  if (!items.length) return;
   const now = Date.now();
   if (!force && now - lastNotified < 1000) return;
   lastNotified = now;
-  const e = entries[live.id];
-  if (!e) return;
-  const queued = Object.values(entries).filter((x) => x.status === 'queued' && x.id !== e.id).length;
-  const pct = e.total > 0 ? Math.floor((e.done / e.total) * 100) : 0;
-  const text =
-    live.phase === 'preparing'
-      ? 'Preparing…'
-      : [`${pct}%`, live.speed > 0 ? formatSpeed(live.speed) : null, live.eta != null ? formatEta(live.eta) : null]
-          .filter(Boolean)
-          .join(' · ');
+  const queued = Object.values(entries).filter((x) => x.status === 'queued' && !live[x.id]).length;
+  const done = items.reduce((n, x) => n + x.e.done, 0);
+  const total = items.reduce((n, x) => n + x.e.total, 0);
+  const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
+  const speed = items.reduce((n, x) => n + x.l.speed, 0);
+  const etas = items.map((x) => x.l.eta).filter((t): t is number => t != null);
+  const preparing = items.every((x) => x.l.phase === 'preparing');
+  const first = items[0].e;
+  const title = items.length === 1 ? `${first.animeTitle} · Episode ${first.episode}` : `Downloading ${items.length} episodes`;
+  const text = preparing
+    ? 'Preparing…'
+    : [`${pct}%`, speed > 0 ? formatSpeed(speed) : null, etas.length ? formatEta(Math.max(...etas)) : null]
+        .filter(Boolean)
+        .join(' · ');
   try {
-    Vault.updateDownloadNotification(
-      `${e.animeTitle} · Episode ${e.episode}`,
-      text,
-      live.phase === 'preparing' ? -1 : pct,
-      queued ? `${queued} more queued` : null,
-    );
+    Vault.updateDownloadNotification(title, text, preparing ? -1 : pct, queued ? `${queued} more queued` : null);
   } catch {}
 }
 
@@ -572,7 +650,7 @@ async function fetchPieces(
   let failure: unknown = null;
   // Rolling window of (time, bytes) for the speed readout
   const samples: { t: number; bytes: number }[] = [{ t: Date.now(), bytes }];
-  setLive({ id, phase: 'downloading', speed: 0, eta: null });
+  setLive(id, { id, phase: 'downloading', speed: 0, eta: null });
 
   // Workers never throw: they drain until done, stopped or failed, so that when this function
   // returns no native download is still writing in the background
@@ -621,7 +699,7 @@ async function fetchPieces(
         const speed = now > first.t ? ((bytes - first.bytes) * 1000) / (now - first.t) : 0;
         const avgPiece = done > 0 ? bytes / done : 0;
         const eta = speed > 0 && avgPiece > 0 ? ((plan.pieces.length - done) * avgPiece) / speed : null;
-        live = { id, phase: 'downloading', speed, eta };
+        live = { ...live, [id]: { id, phase: 'downloading', speed, eta } };
         // Progress is cheap to show but not worth persisting on every segment
         patchProgress(id, { done, bytes });
         if (done % 10 === 0) persist();

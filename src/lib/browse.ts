@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import { Media, Page } from './api';
@@ -30,11 +30,13 @@ export const GENRES = [
 ] as const;
 
 const THIS_YEAR = new Date().getFullYear();
-export const YEARS = Array.from({ length: THIS_YEAR - 1999 }, (_, i) => THIS_YEAR - i);
+// Back to 1970: older shows are rarely on the streaming servers
+export const YEARS = Array.from({ length: THIS_YEAR - 1969 }, (_, i) => THIS_YEAR - i);
 
 /** Media fields used by every AniList list query (search, browse, fuzzy search) */
 export const MEDIA_FIELDS = `
       id
+      isAdult
       title { romaji english native }
       synonyms
       popularity
@@ -51,10 +53,10 @@ export const MEDIA_FIELDS = `
       nextAiringEpisode { episode airingAt timeUntilAiring }`;
 
 const QUERY = `
-query ($page: Int, $perPage: Int, $search: String, $genres: [String], $year: Int, $sort: [MediaSort]) {
+query ($page: Int, $perPage: Int, $search: String, $genres: [String], $tags: [String], $year: Int, $adult: Boolean, $sort: [MediaSort]) {
   Page(page: $page, perPage: $perPage) {
     pageInfo { hasNextPage }
-    media(type: ANIME, isAdult: false, search: $search, genre_in: $genres, seasonYear: $year, sort: $sort) {${MEDIA_FIELDS}
+    media(type: ANIME, isAdult: $adult, search: $search, genre_in: $genres, tag_in: $tags, seasonYear: $year, sort: $sort) {${MEDIA_FIELDS}
     }
   }
 }`;
@@ -62,8 +64,58 @@ query ($page: Int, $perPage: Int, $search: String, $genres: [String], $year: Int
 export interface BrowseFilters {
   search?: string;
   genre?: string;
+  /** An AniList tag, e.g. "Isekai" */
+  tag?: string;
   year?: number;
+  /** Include 18+ anime (the hidden setting); otherwise they're filtered out */
+  adult?: boolean;
 }
+
+/** AniList variables shared by browse and fuzzy-search lookups */
+export function filterVariables(filters: BrowseFilters) {
+  return {
+    genres: filters.genre ? [filters.genre] : undefined,
+    tags: filters.tag ? [filters.tag] : undefined,
+    year: filters.year || undefined,
+    // Left unset (no filter) when 18+ is allowed
+    adult: filters.adult ? undefined : false,
+  };
+}
+
+/** Popular AniList tags, shown as quick filters; the rest are in the full tag list */
+export const POPULAR_TAGS = [
+  'Isekai',
+  'Reincarnation',
+  'Magic',
+  'Super Power',
+  'Demons',
+  'Martial Arts',
+  'Swordplay',
+  'School',
+  'Military',
+  'Survival',
+  'Revenge',
+  'Time Loop',
+  'Video Games',
+  'Virtual World',
+  'Dungeon',
+  'Cultivation',
+  'Kingdom Management',
+  'Post-Apocalyptic',
+  'Vampire',
+  'Detective',
+  'Idol',
+  'Iyashikei',
+  'Cute Girls Doing Cute Things',
+  'Female Harem',
+  'Anti-Hero',
+  'Tragedy',
+  'Gore',
+  'Shounen',
+  'Seinen',
+  'Shoujo',
+  'Josei',
+] as const;
 
 export async function browse(filters: BrowseFilters, page = 1, perPage = 24): Promise<Page<Media>> {
   const res = await fetch(ANILIST, {
@@ -75,8 +127,7 @@ export async function browse(filters: BrowseFilters, page = 1, perPage = 24): Pr
         page,
         perPage,
         search: filters.search || undefined,
-        genres: filters.genre ? [filters.genre] : undefined,
-        year: filters.year || undefined,
+        ...filterVariables(filters),
         sort: filters.search ? ['SEARCH_MATCH', 'POPULARITY_DESC'] : ['POPULARITY_DESC'],
       },
     }),
@@ -89,11 +140,77 @@ export async function browse(filters: BrowseFilters, page = 1, perPage = 24): Pr
 
 export function useBrowse(filters: BrowseFilters, enabled = true) {
   return useQuery({
-    queryKey: ['browse', filters.search ?? '', filters.genre ?? '', filters.year ?? 0],
+    queryKey: ['browse', filters.search ?? '', filters.genre ?? '', filters.tag ?? '', filters.year ?? 0, !!filters.adult],
     // Typed text goes through the forgiving search (partial words, typos); browsing doesn't
     queryFn: () => (filters.search ? fuzzySearch(filters) : browse(filters)),
     enabled,
     staleTime: 30 * 60_000,
+  });
+}
+
+/** Results per page when scrolling through search and filter results */
+export const RESULTS_PAGE = 30;
+
+/**
+ * Search and filter results that keep loading as you scroll. The first page of a typed search
+ * is the forgiving fuzzy search; later pages continue AniList's own ranked search.
+ */
+export function useBrowseResults(filters: BrowseFilters, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ['browse-all', filters.search ?? '', filters.genre ?? '', filters.tag ?? '', filters.year ?? 0, !!filters.adult],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      pageParam === 1 && filters.search ? fuzzySearch(filters) : browse(filters, pageParam, RESULTS_PAGE),
+    getNextPageParam: (last) => (last.hasNextPage ? last.page + 1 : undefined),
+    // Pages overlap with the fuzzy first page, so each anime is shown once
+    select: (data) => {
+      const seen = new Set<number>();
+      const results: Media[] = [];
+      for (const page of data.pages) {
+        for (const m of page.results) {
+          if (seen.has(m.id)) continue;
+          seen.add(m.id);
+          results.push(m);
+        }
+      }
+      return results;
+    },
+    enabled,
+    staleTime: 30 * 60_000,
+  });
+}
+
+export interface TagGroup {
+  category: string;
+  tags: string[];
+}
+
+/** Every AniList tag, grouped by category (e.g. "Theme · Fantasy"); 18+ tags only when allowed. */
+export function useTagCatalog(adult: boolean) {
+  return useQuery({
+    queryKey: ['tag-catalog'],
+    queryFn: async () => {
+      const res = await fetch(ANILIST, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query: '{ MediaTagCollection { name category isAdult } }' }),
+      });
+      if (!res.ok) throw new Error(`AniList returned ${res.status}`);
+      const json = await res.json();
+      return (json?.data?.MediaTagCollection ?? []) as { name: string; category: string; isAdult: boolean }[];
+    },
+    staleTime: 7 * 24 * 60 * 60_000,
+    select: (all): TagGroup[] => {
+      const groups = new Map<string, string[]>();
+      for (const t of all) {
+        if (t.isAdult && !adult) continue;
+        const category = t.category.replace(/-/g, ' · ');
+        groups.set(category, [...(groups.get(category) ?? []), t.name]);
+      }
+      return [...groups.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([category, tags]) => ({ category, tags: tags.sort((a, b) => a.localeCompare(b)) }));
+    },
   });
 }
 

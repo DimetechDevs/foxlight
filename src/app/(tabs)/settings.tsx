@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Paths } from 'expo-file-system';
 import { router } from 'expo-router';
-import { Children, Fragment, ReactNode, useMemo, useState } from 'react';
+import { Children, Fragment, ReactNode, useMemo, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -69,6 +69,26 @@ export default function SettingsScreen() {
   const status = useServerStatus(settings.serverUrl);
   const appUpdate = useUpdateCheck();
   const [sheet, setSheet] = useState<SheetKind | null>(null);
+  const [confirmAdult, setConfirmAdult] = useState(false);
+
+  // Seven quick taps on Version reveal the hidden menu, like Android's developer options
+  const versionTaps = useRef({ count: 0, last: 0 });
+  const countVersionTap = () => {
+    const now = Date.now();
+    const taps = versionTaps.current;
+    taps.count = now - taps.last < 1500 ? taps.count + 1 : 1;
+    taps.last = now;
+    if (settings.hiddenUnlocked) return taps.count === 1;
+    if (taps.count >= 7) {
+      taps.count = 0;
+      update({ hiddenUnlocked: true });
+      showToast('Hidden settings unlocked');
+    } else if (taps.count >= 4) {
+      showToast(`${7 - taps.count} more taps to unlock hidden settings`);
+    }
+    // Only the first tap of a run checks for updates
+    return taps.count === 1;
+  };
 
   // The saved address is never put back into an editable field; changing it means typing a new one
   const [editing, setEditing] = useState(false);
@@ -258,6 +278,14 @@ export default function SettingsScreen() {
             value={settings.wifiOnly}
             onChange={(v) => update({ wifiOnly: v })}
           />
+          <SwitchRow
+            icon="sparkle"
+            tint={TINT.downloads}
+            title="Smart downloads"
+            subtitle="After you finish a downloaded episode, download the next one and remove the watched one"
+            value={settings.smartDownloads}
+            onChange={(v) => update({ smartDownloads: v })}
+          />
           <SettingRow
             icon="plugs"
             tint={TINT.downloads}
@@ -337,6 +365,7 @@ export default function SettingsScreen() {
             }
             external={appUpdate.available}
             onPress={() => {
+              if (!countVersionTap()) return;
               if (appUpdate.available) {
                 openUpdateSite().catch(() => showToast('Could not open the download page'));
                 return;
@@ -349,9 +378,49 @@ export default function SettingsScreen() {
             }}
           />
         </Section>
+
+        {settings.hiddenUnlocked ? (
+          <Section title="Hidden" footer="18+ anime show up in search and browse. They can be watched but never downloaded.">
+            <SwitchRow
+              icon="lock-outline"
+              tint={TINT.about}
+              title="Show 18+ anime"
+              subtitle="Adult titles in search, genres and tags"
+              value={settings.showAdult}
+              onChange={(v) => (v ? setConfirmAdult(true) : update({ showAdult: false }))}
+            />
+            <SettingRow
+              icon="close"
+              tint={TINT.about}
+              title="Hide this menu"
+              subtitle="Also turns 18+ anime off; tap Version seven times to bring it back"
+              onPress={() => {
+                update({ hiddenUnlocked: false, showAdult: false });
+                showToast('Hidden settings hidden');
+              }}
+            />
+          </Section>
+        ) : null}
       </ScrollView>
       {/* Keeps scrolled rows from running under the status bar */}
       <View pointerEvents="none" style={[styles.statusBarBackdrop, { height: insets.top }]} />
+
+      <BottomSheet
+        visible={confirmAdult}
+        title="Show 18+ anime?"
+        subtitle="Only turn this on if you are 18 or older."
+        onClose={() => setConfirmAdult(false)}>
+        <View style={{ gap: space.sm }}>
+          <Button
+            label="I'm 18 or older"
+            onPress={() => {
+              update({ showAdult: true });
+              setConfirmAdult(false);
+            }}
+          />
+          <Button label="Cancel" variant="ghost" onPress={() => setConfirmAdult(false)} />
+        </View>
+      </BottomSheet>
 
       <ChoiceSheet
         visible={sheet === 'server'}

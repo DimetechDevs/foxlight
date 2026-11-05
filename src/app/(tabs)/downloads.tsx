@@ -17,7 +17,9 @@ import {
   DownloadEntry,
   formatEta,
   formatSpeed,
+  pauseAll,
   pauseDownload,
+  resumeAll,
   resumeDownload,
   storageUsed,
   useDownloads,
@@ -56,6 +58,9 @@ export default function DownloadsScreen() {
   const [deleting, setDeleting] = useState(false);
 
   const all = Object.values(entries);
+  const busy = all.filter((e) => e.status === 'downloading' || e.status === 'queued');
+  const pausedCount = all.filter((e) => e.status === 'paused').length;
+  const runningCount = all.filter((e) => e.status === 'downloading').length;
   const counts = {
     all: all.length,
     sub: all.filter((e) => e.audio === 'sub').length,
@@ -182,6 +187,26 @@ export default function DownloadsScreen() {
           {formatBytes(used)} used · {formatBytes(free)} free
         </Text>
       </View>
+
+      {!selecting && (busy.length > 0 || pausedCount > 0) ? (
+        <View style={styles.queueRow}>
+          <Text style={styles.queueText} accessibilityLiveRegion="polite">
+            {busy.length > 0
+              ? [runningCount ? `${runningCount} downloading` : null, busy.length - runningCount ? `${busy.length - runningCount} waiting` : null]
+                  .filter(Boolean)
+                  .join(' · ')
+              : `${pausedCount} paused`}
+          </Text>
+          <Pressable
+            onPress={busy.length > 0 ? pauseAll : resumeAll}
+            hitSlop={6}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.queueBtn, pressed && { opacity: 0.6 }]}>
+            <Icon name={busy.length > 0 ? 'pause' : 'play'} size={16} color={colors.accent} />
+            <Text style={styles.textBtnLabel}>{busy.length > 0 ? 'Pause all' : 'Resume all'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {blocked ? (
         <View style={styles.banner}>
@@ -408,7 +433,7 @@ function EpisodeCard({
 }) {
   // The list redraws only when downloads start or finish; this row follows its own progress
   const entry = useDownloads((s) => s.entries[settledEntry.id]) ?? settledEntry;
-  const live = useDownloads((s) => (s.live?.id === entry.id ? s.live : null));
+  const live = useDownloads((s) => s.live[entry.id] ?? null);
   const pct = entry.total > 0 ? entry.done / entry.total : 0;
   const done = entry.status === 'done';
   const selecting = selected !== undefined;
@@ -548,6 +573,23 @@ function Pill({ text, icon, accent }: { text: string; icon?: IconName; accent?: 
 
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, minHeight: 44 },
+  queueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: space.lg,
+    marginTop: space.md,
+  },
+  queueText: { color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
+  queueBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentSoft,
+  },
   h1: { color: colors.text, ...font.largeTitle },
   h1Select: { flex: 1, fontSize: 22, fontVariant: ['tabular-nums'] },
   textBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.sm },

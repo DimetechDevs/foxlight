@@ -85,6 +85,8 @@ export default function AnimeScreen() {
 
   // Learn which genres the user opens most, for search suggestions
   const genres = info.data?.genres;
+  // 18+ anime can be watched (when allowed in Settings) but never downloaded
+  const noDownloads = !!info.data?.isAdult;
   useEffect(() => {
     if (genres) recordGenres(genres);
   }, [genres]);
@@ -225,7 +227,7 @@ export default function AnimeScreen() {
       <SectionTitle
         right={
           <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
-            {visible.length ? (
+            {visible.length && !noDownloads ? (
               <Pressable
                 hitSlop={4}
                 accessibilityRole="button"
@@ -245,6 +247,7 @@ export default function AnimeScreen() {
         }>
         Episodes {list.length ? `(${list.length})` : ''}
       </SectionTitle>
+      {noDownloads ? <Text style={styles.savedNote}>18+ anime can be watched but not downloaded.</Text> : null}
       {fromDownloads ? (
         <Text style={styles.savedNote}>
           {list.filter((e) => isSaved(e.number, effectiveAudio)).length} downloaded · others stream or download from the
@@ -272,7 +275,7 @@ export default function AnimeScreen() {
       {eps.isLoading && !list.length ? (
         episodesSkeleton ? (
           <View accessibilityLabel="Loading episodes">
-            <Text style={styles.searching}>Searching servers… the first visit can take ~20s</Text>
+            <Text style={styles.searching}>Searching servers…</Text>
             {Array.from({ length: 6 }, (_, i) => (
               <EpisodeSkeleton key={i} />
             ))}
@@ -335,6 +338,7 @@ export default function AnimeScreen() {
           progress={progress?.[item.number]}
           onPress={() => play(item)}
           onRequestDownload={() => setPicker({ episodes: [item] })}
+          noDownload={noDownloads}
           dimmed={fromDownloads && !isSaved(item.number, effectiveAudio)}
           download={{
             animeId: id,
@@ -404,6 +408,7 @@ function EpisodeItem({
   onRequestDownload,
   download,
   dimmed,
+  noDownload,
 }: {
   ep: EpisodeRow;
   fallbackImage: string;
@@ -414,6 +419,7 @@ function EpisodeItem({
   download: DownloadTarget;
   /** Not downloaded (shown greyed out on a downloads page; still streams and downloads) */
   dimmed?: boolean;
+  noDownload?: boolean;
 }) {
   const pct = progress && progress.duration > 0 ? Math.min(1, progress.position / progress.duration) : 0;
   return (
@@ -443,7 +449,7 @@ function EpisodeItem({
           {ep.title}
         </Text>
       </View>
-      <DownloadButton target={download} onRequest={onRequestDownload} />
+      {noDownload ? null : <DownloadButton target={download} onRequest={onRequestDownload} />}
     </Pressable>
   );
 }

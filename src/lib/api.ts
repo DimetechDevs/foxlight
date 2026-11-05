@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AudioPref, useSettings } from './settings';
 
@@ -12,6 +12,8 @@ export interface Title {
 
 export interface Media {
   id: number;
+  /** 18+ on AniList: may be watched (when enabled in Settings) but never downloaded */
+  isAdult?: boolean;
   title: Title;
   coverImage: { large: string; extraLarge?: string; color?: string | null };
   bannerImage: string | null;
@@ -135,12 +137,72 @@ export const fetchSearch = (base: string, q: string, page = 1) =>
 
 export const fetchInfo = (base: string, id: number) => getJson<MediaFull>(base, `/api/info/${id}`);
 
-export async function fetchEpisodes(base: string, id: number): Promise<EpisodesData> {
-  // First load scrapes every provider, which can take ~20s
+type ProvidersMap = Record<string, { episodes?: { sub?: ProviderEpisode[]; dub?: ProviderEpisode[] } }>;
+
+/** How long the first list waits for more servers once at least one has answered */
+const FIRST_LIST_MS = 3000;
+
+/**
+ * Asks every provider separately and in parallel: the combined endpoint answers only once the
+ * slowest provider has (often 20–40s on a first visit), while the main ones take 1–4s. The
+ * list is returned once FIRST_LIST_MS has passed and some provider has episodes (or all have
+ * answered); providers that answer later are passed to onLater as an updated list.
+ */
+export function fetchEpisodes(base: string, id: number, onLater?: (data: EpisodesData) => void): Promise<EpisodesData> {
+  const found: ProvidersMap = {};
+  let pending = PROVIDER_ORDER.length;
+  let errors = 0;
+  let settled = false;
+  let waited = false;
+
+  return new Promise((resolve, reject) => {
+    const check = (added: boolean) => {
+      if (settled) {
+        if (added) onLater?.(buildEpisodes(found));
+        return;
+      }
+      const data = buildEpisodes(found);
+      if (pending === 0) {
+        settled = true;
+        clearTimeout(timer);
+        // Every request failed: likely a server without per-provider lookups, so ask the old way
+        if (errors === PROVIDER_ORDER.length) fetchAllEpisodes(base, id).then(resolve, reject);
+        else resolve(data);
+      } else if (waited && data.episodes.length) {
+        settled = true;
+        resolve(data);
+      }
+    };
+    const timer = setTimeout(() => {
+      waited = true;
+      check(false);
+    }, FIRST_LIST_MS);
+
+    for (const p of PROVIDER_ORDER) {
+      getJson<any>(base, `/api/episodes/${p}/${id}?map=false`, 90_000)
+        .then((d) => {
+          const entry = d?.providers?.[p];
+          const count = (entry?.episodes?.sub?.length || 0) + (entry?.episodes?.dub?.length || 0);
+          if (count) found[p] = entry;
+          pending--;
+          check(count > 0);
+        })
+        .catch(() => {
+          errors++;
+          pending--;
+          check(false);
+        });
+    }
+  });
+}
+
+/** The combined endpoint: every provider in one answer, as slow as the slowest of them. */
+async function fetchAllEpisodes(base: string, id: number): Promise<EpisodesData> {
   const data = await getJson<any>(base, `/api/episodes/${id}`, 120_000);
-  const providersMap: Record<string, { episodes?: { sub?: ProviderEpisode[]; dub?: ProviderEpisode[] } }> = {
-    ...(data?.providers || {}),
-  };
+  return buildEpisodes({ ...(data?.providers || {}) });
+}
+
+function buildEpisodes(providersMap: ProvidersMap): EpisodesData {
 
   const providers = Object.keys(providersMap)
     .filter((p) => {
@@ -268,9 +330,11 @@ export function useInfo(id: number) {
 
 export function useEpisodes(id: number) {
   const base = useServer();
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ['episodes', base, id],
-    queryFn: () => fetchEpisodes(base, id),
+    // Servers that answer after the first list add their episodes to it
+    queryFn: () => fetchEpisodes(base, id, (data) => queryClient.setQueryData(['episodes', base, id], data)),
     enabled: id > 0,
     staleTime: 10 * 60_000,
   });
