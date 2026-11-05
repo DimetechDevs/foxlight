@@ -229,14 +229,6 @@ export async function initDownloads() {
   for (const e of Object.values(entries)) {
     // Interrupted by an app restart: put back in the queue
     if (e.status === 'downloading') entries[e.id] = { ...e, status: 'queued' };
-    // Repair downloads marked finished while pieces are missing (older pause bug, deleted files)
-    if (e.status === 'done') {
-      const plan = readPlan(episodeDir(e.id));
-      const missing = plan ? missingPieces(episodeDir(e.id), plan) : 1;
-      if (missing) {
-        entries[e.id] = { ...e, status: 'paused', done: plan ? plan.pieces.length - missing : 0, total: plan?.pieces.length ?? 0 };
-      }
-    }
   }
   // Keys only exist on disk during playback; clear any left behind by a crash
   try {
@@ -250,6 +242,37 @@ export async function initDownloads() {
     if (action === 'pause' && active) pauseDownload(active.id);
   });
   pump();
+  setTimeout(verifyFinished, 3000);
+}
+
+/**
+ * Repairs downloads marked finished while pieces are missing (older pause bug, deleted files).
+ * Runs after launch, one episode at a time with a yield between, so it never holds up the
+ * first screen; each episode is one folder listing rather than a disk check per piece.
+ */
+async function verifyFinished() {
+  for (const id of Object.keys(entries)) {
+    const e = entries[id];
+    if (e?.status !== 'done') continue;
+    try {
+      const dir = episodeDir(id);
+      const plan = readPlan(dir);
+      // Piece paths are "v/00001.ts"-style, so list the episode folder and its track folders
+      const onDisk = new Set<string>();
+      if (dir.exists) {
+        for (const item of dir.list()) {
+          if (item instanceof Directory) for (const f of item.list()) onDisk.add(`${item.name}/${f.name}`);
+          else onDisk.add(item.name);
+        }
+      }
+      const missing = plan ? plan.pieces.filter((p) => !onDisk.has(p.file)).length : 1;
+      // Re-read: the entry may have been deleted or changed while this was waiting its turn
+      if (missing && entries[id]?.status === 'done') {
+        patch(id, { status: 'paused', done: plan ? plan.pieces.length - missing : 0, total: plan?.pieces.length ?? 0 });
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 0));
+  }
 }
 
 export function configureDownloads(next: Config) {

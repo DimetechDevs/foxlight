@@ -23,7 +23,7 @@ import {
   useDownloads,
 } from '@/lib/downloads';
 import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
-import { colors, radius, shadow, space } from '@/lib/theme';
+import { colors, font, radius, shadow, space } from '@/lib/theme';
 
 type AudioFilter = 'all' | 'sub' | 'dub';
 /** Last chosen filter, kept while the app runs */
@@ -548,7 +548,7 @@ function Pill({ text, icon, accent }: { text: string; icon?: IconName; accent?: 
 
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, minHeight: 44 },
-  h1: { color: colors.text, fontSize: 28, fontWeight: '800' },
+  h1: { color: colors.text, ...font.largeTitle },
   h1Select: { flex: 1, fontSize: 22, fontVariant: ['tabular-nums'] },
   textBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.sm },
   textBtnLabel: { color: colors.accent, fontSize: 15, fontWeight: '700' },

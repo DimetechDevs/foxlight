@@ -10,7 +10,7 @@ import { showToast } from '@/components/toast';
 import { Chip, Empty } from '@/components/ui';
 import { removeHistory, useLibrary } from '@/lib/library';
 import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, font, radius, space } from '@/lib/theme';
 
 export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
@@ -95,7 +95,7 @@ export default function LibraryScreen() {
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, fontSize: 28, fontWeight: '800', paddingHorizontal: space.lg },
+  h1: { color: colors.text, ...font.largeTitle, paddingHorizontal: space.lg },
   tabs: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, marginTop: space.md },
   remove: {
     position: 'absolute',

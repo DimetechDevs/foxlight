@@ -14,7 +14,7 @@ import { HeroSkeleton, ShelfSkeleton, useDelayed } from '@/components/skeleton';
 import { Button, ErrorBox, SectionTitle } from '@/components/ui';
 import { UpdateBanner } from '@/components/update-banner';
 import { ListKind, Media, titleOf, useList, useSpotlight } from '@/lib/api';
-import { colors, radius, shadow, space } from '@/lib/theme';
+import { colors, font, radius, shadow, space } from '@/lib/theme';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 const SHELF_H = 236;
@@ -188,7 +188,7 @@ function TodayHeader({ topInset }: { topInset: number }) {
 const styles = StyleSheet.create({
   today: { paddingHorizontal: space.lg, paddingBottom: space.md },
   todayDate: { color: colors.muted, fontSize: 13, fontWeight: '700', letterSpacing: 0.4 },
-  todayTitle: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: 0.2 },
+  todayTitle: { color: colors.text, ...font.largeTitle },
   heroCard: { width: HERO_W, height: HERO_H, borderRadius: radius.xl, backgroundColor: colors.surfaceAlt, ...shadow.hero },
   heroClip: { flex: 1, borderRadius: radius.xl, overflow: 'hidden' },
   heroTag: {

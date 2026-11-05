@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { Icon } from '@/components/icon';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, font, space } from '@/lib/theme';
 
 const SPRING = { damping: 24, stiffness: 260, mass: 0.8 };
 
@@ -84,7 +84,9 @@ export function BottomSheet({
                 {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
               </View>
               <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close" style={styles.close}>
-                <Icon name="close" size={22} color={colors.text} />
+                <View style={styles.closeDisc}>
+                  <Icon name="close" size={18} color={colors.muted} />
+                </View>
               </Pressable>
             </View>
             {children}
@@ -104,13 +106,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     maxHeight: '80%',
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
+    borderTopLeftRadius: 28,
+    borderCurve: 'continuous',
+    borderTopRightRadius: 28,
     paddingHorizontal: space.lg,
   },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginVertical: space.sm },
+  handle: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(235,235,245,0.3)', marginVertical: space.sm },
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: space.md },
-  title: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  subtitle: { color: colors.muted, fontSize: 13, marginTop: 2 },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { color: colors.text, ...font.headline },
+  subtitle: { color: colors.muted, ...font.footnote, marginTop: 2 },
+  closeDisc: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.fill, alignItems: 'center', justifyContent: 'center' },
+  close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
 });
