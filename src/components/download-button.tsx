@@ -31,7 +31,8 @@ export function DownloadButton({ target, onRequest }: { target: DownloadTarget; 
   const id = downloadId(target.animeId, target.episode, target.audio);
   const entry = useDownloads((s) => s.entries[id]);
   const status = entry?.status;
-  const pct = entry && entry.total > 0 ? Math.floor((entry.done / entry.total) * 100) : 0;
+  const live = useDownloads((s) => s.live[id]);
+  const pct = live?.progress != null ? Math.floor(live.progress * 100) : entry && entry.total > 0 ? Math.floor((entry.done / entry.total) * 100) : 0;
   const preparing = status === 'downloading' && (entry?.total ?? 0) === 0;
 
   const onPress = () => {
