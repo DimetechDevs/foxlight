@@ -16,19 +16,19 @@ import { DEVELOPER } from '@/lib/developer';
 import { storageUsed, useDownloads } from '@/lib/downloads';
 import { clearHistory } from '@/lib/library';
 import { normalizeServerUrl, SERVER_PRESETS, Settings, useSettings } from '@/lib/settings';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, font, radius, space } from '@/lib/theme';
 
 const continuous = Platform.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : null;
 
-// Icon tile colours, one per kind of setting, so sections are easy to scan
+// Every icon tile uses the app accent; colour is kept for meaning (status, destructive rows)
 const TINT = {
-  server: '#5B8DEF',
+  server: colors.accent,
   playback: colors.accent,
-  subtitles: '#A78BFA',
-  quality: '#2DD4BF',
-  downloads: colors.success,
-  data: colors.danger,
-  about: '#9497A6',
+  subtitles: colors.accent,
+  quality: colors.accent,
+  downloads: colors.accent,
+  data: colors.accent,
+  about: colors.accent,
 } as const;
 
 const SUBTITLE_LANGS = ['English', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Arabic'];
@@ -323,7 +323,7 @@ export default function SettingsScreen() {
           ))}
           <SettingRow
             icon="arrow-down-circle-outline"
-            tint={appUpdate.available ? colors.accent : TINT.about}
+            tint={TINT.about}
             title="Version"
             value={`v${installedVersion}`}
             subtitle={
@@ -601,7 +601,7 @@ function ChoiceSheet({
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: space.lg },
+  h1: { color: colors.text, ...font.largeTitle, marginBottom: space.lg },
   statusBarBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: colors.bg },
 
   hero: {
@@ -611,8 +611,6 @@ const styles = StyleSheet.create({
     padding: space.lg,
     borderRadius: radius.xl,
     backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
     ...continuous,
   },
   heroIcon: { width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', ...continuous },
@@ -642,8 +640,6 @@ const styles = StyleSheet.create({
   group: {
     borderRadius: radius.xl,
     backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
     overflow: 'hidden',
     ...continuous,
   },

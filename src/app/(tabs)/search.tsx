@@ -22,7 +22,7 @@ import {
   YEARS,
 } from '@/lib/browse';
 import { LEAN_LIST, useKeepAlive } from '@/lib/memory';
-import { colors, radius, shadow, space } from '@/lib/theme';
+import { colors, font, radius, shadow, space } from '@/lib/theme';
 
 const COLS = 3;
 const THIS_YEAR = YEARS[0];
@@ -304,7 +304,7 @@ function GenreTile({ genre, image, featured }: { genre: string; image?: string; 
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, fontSize: 34, fontWeight: '800', paddingHorizontal: space.lg, marginBottom: space.md },
+  h1: { color: colors.text, ...font.largeTitle, paddingHorizontal: space.lg, marginBottom: space.md },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

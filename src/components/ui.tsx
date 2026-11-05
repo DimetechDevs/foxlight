@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 
 import { Icon, IconName } from '@/components/icon';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, font, radius, space } from '@/lib/theme';
 
 export function Loading({ label }: { label?: string }) {
   return (
@@ -50,14 +50,15 @@ export function Button({
 }) {
   const primary = variant === 'primary';
   const danger = variant === 'danger';
-  const fg = primary ? '#111' : danger ? '#fff' : colors.text;
+  // Prominent = accent capsule with a black label (white fails contrast on orange); secondary = tinted fill with accent text
+  const fg = primary ? '#000' : danger ? '#fff' : colors.accent;
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: primary ? colors.accent : danger ? colors.danger : colors.surfaceAlt },
+        { backgroundColor: primary ? colors.accent : danger ? colors.danger : colors.fill },
         (pressed || disabled) && { opacity: 0.6 },
         style,
       ]}>
@@ -74,8 +75,9 @@ export function Chip({ label, active, onPress }: { label: string; active?: boole
       hitSlop={{ top: 6, bottom: 6 }}
       accessibilityRole="button"
       accessibilityState={{ selected: !!active }}
-      style={[styles.chip, active && { backgroundColor: colors.accentSoft, borderColor: colors.accent }]}>
-      <Text style={[styles.chipText, active && { color: colors.accent }]}>{label}</Text>
+      // Selected filters are monochrome so the accent stays reserved for actions
+      style={[styles.chip, active && { backgroundColor: colors.text }]}>
+      <Text style={[styles.chipText, active && { color: '#000' }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -92,7 +94,7 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xl },
   muted: { color: colors.muted, fontSize: 14 },
-  title: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  title: { color: colors.text, ...font.headline },
   button: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -100,19 +102,17 @@ const styles = StyleSheet.create({
     gap: space.sm,
     paddingHorizontal: space.lg,
     height: 44,
-    borderRadius: radius.md,
+    borderRadius: radius.pill,
   },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  buttonText: { fontSize: 15, fontWeight: '600' },
   chip: {
     paddingHorizontal: space.md,
     height: 36,
     justifyContent: 'center',
     borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.fill,
   },
-  chipText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  chipText: { color: colors.text, fontSize: 13, fontWeight: '600' },
   sectionRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -121,5 +121,5 @@ const styles = StyleSheet.create({
     marginTop: space.xl,
     marginBottom: space.md,
   },
-  section: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  section: { color: colors.text, ...font.title3 },
 });
