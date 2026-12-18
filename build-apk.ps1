@@ -44,6 +44,13 @@ if ($Clean) {
 
 # Every build gets the next version (1.0.1, 1.0.2, ...); a failed build gives its number back
 $appJson = Get-Content "$project\app.json" -Raw | ConvertFrom-Json
+$packagingArgs = @()
+foreach ($plugin in $appJson.expo.plugins) {
+  if ($plugin -is [array] -and $plugin[0] -eq 'expo-build-properties') {
+    $pickFirst = $plugin[1].android.packagingOptions.pickFirst
+    if ($pickFirst) { $packagingArgs += "-Pandroid.packagingOptions.pickFirsts=$($pickFirst -join ',')" }
+  }
+}
 $previousVersion = $appJson.expo.version
 $previousCode = if ($appJson.expo.android.versionCode) { $appJson.expo.android.versionCode } else { 1 }
 $next = (node "$project\scripts\bump-version.js").Trim() -split ' '
@@ -51,7 +58,7 @@ Write-Host "Building version $($next[0]) (code $($next[1]))"
 
 # Gradle prints warnings on stderr; under 'Stop' Windows PowerShell would treat them as fatal
 $ErrorActionPreference = 'Continue'
-& "$project\android\gradlew.bat" -p "$project\android" assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain
+& "$project\android\gradlew.bat" -p "$project\android" assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain @packagingArgs
 $gradleExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($gradleExit -ne 0) {

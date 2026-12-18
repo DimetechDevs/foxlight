@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Dimensions, DimensionValue, StyleProp, View, ViewStyle } from 'react-native';
+import { DimensionValue, StyleProp, View, ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -56,7 +56,7 @@ export function Skeleton({
 export function AnimeCardSkeleton({ width = 128 }: { width?: number }) {
   return (
     <View style={{ width }}>
-      <Skeleton width={width} height={width * 1.45} radius={radii.lg} />
+      <Skeleton width={width} height={width * 1.5} radius={radii.lg} />
       <Skeleton width="90%" height={12} style={{ marginTop: space.sm }} />
       <Skeleton width="55%" height={10} style={{ marginTop: 6 }} />
     </View>
@@ -64,13 +64,13 @@ export function AnimeCardSkeleton({ width = 128 }: { width?: number }) {
 }
 
 /** Same footprint as <Shelf>. */
-export function ShelfSkeleton({ count = 5 }: { count?: number }) {
+export function ShelfSkeleton({ count = 5, width, gutter = space.lg }: { count?: number; width?: number; gutter?: number }) {
   return (
     <View
       accessibilityLabel="Loading"
-      style={{ flexDirection: 'row', gap: space.md, paddingHorizontal: space.lg, overflow: 'hidden' }}>
+      style={{ flexDirection: 'row', gap: space.md, paddingHorizontal: gutter, overflow: 'hidden' }}>
       {Array.from({ length: count }, (_, i) => (
-        <AnimeCardSkeleton key={i} />
+        <AnimeCardSkeleton key={i} width={width} />
       ))}
     </View>
   );
@@ -99,26 +99,15 @@ export function EpisodeSkeleton() {
   );
 }
 
-/** Same footprint as the Home "Today" header and spotlight card. */
-export function HeroSkeleton({ topInset, visible }: { topInset: number; visible: boolean }) {
-  const width = Dimensions.get('window').width - space.lg * 2;
+/** Same footprint as the Home spotlight carousel. */
+export function HeroSkeleton({ visible, width, height, gutter }: { visible: boolean; width: number; height: number; gutter: number }) {
   return (
     <View accessibilityLabel={visible ? 'Loading' : undefined}>
-      <View style={{ paddingTop: topInset + space.md, paddingHorizontal: space.lg, paddingBottom: space.md, gap: 6 }}>
+      <View style={{ paddingHorizontal: gutter }}>
         {visible ? (
-          <>
-            <Skeleton width={150} height={12} />
-            <Skeleton width={110} height={34} />
-          </>
+          <Skeleton width={width} height={height} radius={radii.xl} />
         ) : (
-          <View style={{ height: 52 }} />
-        )}
-      </View>
-      <View style={{ paddingHorizontal: space.lg, paddingBottom: space.lg }}>
-        {visible ? (
-          <Skeleton width={width} height={Math.round(width * 1.15)} radius={radii.xl} />
-        ) : (
-          <View style={{ height: Math.round(width * 1.15) }} />
+          <View style={{ height }} />
         )}
       </View>
       <View style={{ height: 6, marginTop: space.md }} />

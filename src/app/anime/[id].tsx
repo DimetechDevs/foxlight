@@ -1,7 +1,9 @@
+import Share01Icon from '@hugeicons/core-free-icons/Share01Icon';
+import { HugeiconsIcon } from '@hugeicons/react-native';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
@@ -13,6 +15,7 @@ import { showToast } from '@/components/toast';
 import { EpisodeSkeleton, Skeleton, useDelayed } from '@/components/skeleton';
 import { Button, Chip, ErrorBox, SectionTitle } from '@/components/ui';
 import { EpisodeRow, Media, MediaFull, titleOf, useEpisodes, useInfo } from '@/lib/api';
+import { animeLink } from '@/lib/anime-link';
 import { downloadId, enqueueDownload, getDownload, setEpisodeImage, useDownloads } from '@/lib/downloads';
 import { recordGenres } from '@/lib/browse';
 import { toggleBookmark, useLibrary } from '@/lib/library';
@@ -153,7 +156,7 @@ export default function AnimeScreen() {
         <Image source={m.bannerImage || cover} style={StyleSheet.absoluteFill} contentFit="cover" />
         <View style={styles.bannerShade} />
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => router.canGoBack() ? router.back() : router.replace('/')}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -161,7 +164,19 @@ export default function AnimeScreen() {
           <Icon name="arrow-back" size={22} color={colors.text} />
         </Pressable>
         <Pressable
-          hitSlop={8}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel="Share series"
+          onPress={() => {
+            Share.share({
+              message: `Watch ${title} on Foxlight\n${animeLink(id)}\n\nIf the link doesn't open, paste it into Foxlight Search.`,
+            }).catch(() => showToast('Could not open sharing. Try again.'));
+          }}
+          style={[styles.iconBtn, { top: insets.top + space.sm, right: space.md + 48 }]}>
+          <HugeiconsIcon icon={Share01Icon} size={22} color={colors.text} strokeWidth={2} />
+        </Pressable>
+        <Pressable
+          hitSlop={4}
           accessibilityRole="button"
           accessibilityLabel={bookmarked ? 'Remove from library' : 'Save to library'}
           onPress={() => {

@@ -135,17 +135,10 @@ export async function browse(filters: BrowseFilters, page = 1, perPage = 24): Pr
   if (!res.ok) throw new Error(res.status === 429 ? 'AniList is busy, try again in a minute' : `AniList returned ${res.status}`);
   const json = await res.json();
   const p = json?.data?.Page;
-  return { page, hasNextPage: !!p?.pageInfo?.hasNextPage, results: p?.media ?? [] };
-}
-
-export function useBrowse(filters: BrowseFilters, enabled = true) {
-  return useQuery({
-    queryKey: ['browse', filters.search ?? '', filters.genre ?? '', filters.tag ?? '', filters.year ?? 0, !!filters.adult],
-    // Typed text goes through the forgiving search (partial words, typos); browsing doesn't
-    queryFn: () => (filters.search ? fuzzySearch(filters) : browse(filters)),
-    enabled,
-    staleTime: 30 * 60_000,
-  });
+  if (!Array.isArray(p?.media) || typeof p.pageInfo?.hasNextPage !== 'boolean') {
+    throw new Error('AniList could not load this page. Try again.');
+  }
+  return { page, hasNextPage: p.pageInfo.hasNextPage, results: p.media };
 }
 
 /** Results per page when scrolling through search and filter results */

@@ -3,15 +3,15 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 import { QueryClient } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
-import * as Font from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { MiniPlayer } from '@/components/mini-player';
 import { OfflineNotice } from '@/components/offline-notice';
-import { playerIconFont } from '@/components/player-icon';
+import { TAB_BAR_HEIGHT } from '@/components/tab-bar';
 import { ToastHost } from '@/components/toast';
 import { loadSearchState } from '@/lib/browse';
 import { configureDownloads, initDownloads } from '@/lib/downloads';
@@ -71,10 +71,11 @@ const theme = {
 };
 
 function RootStack() {
+  const reduceMotion = useReducedMotion();
   const { ready, settings } = useSettings();
 
   useEffect(() => {
-    if (ready) Promise.all([loadLibrary(), loadSearchState(), Font.loadAsync(playerIconFont).catch(() => {})]).finally(() => SplashScreen.hideAsync());
+    if (ready) Promise.all([loadLibrary(), loadSearchState()]).finally(() => SplashScreen.hideAsync());
   }, [ready]);
 
   // The download queue lives outside React; hand it the settings it needs
@@ -95,10 +96,16 @@ function RootStack() {
   if (!ready) return null;
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+    <Stack screenOptions={{
+      headerShown: false,
+      contentStyle: { backgroundColor: colors.bg },
+      animation: reduceMotion ? 'none' : 'slide_from_right',
+    }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="anime/[id]" />
-      <Stack.Screen name="watch" options={{ animation: 'fade' }} />
+      <Stack.Screen name="watch" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
+      <Stack.Screen name="developer" options={{ headerShown: true, title: 'Developer' }} />
+      <Stack.Screen name="transfer" options={{ headerShown: true, title: 'Transfer downloads' }} />
     </Stack>
   );
 }
@@ -113,7 +120,7 @@ export default function RootLayout() {
           <RootStack />
           <PlaybackHost />
           <MiniPlayer />
-          <ToastHost />
+          <ToastHost bottomOffset={TAB_BAR_HEIGHT} />
           <OfflineNotice />
         </ThemeProvider>
       </SettingsProvider>

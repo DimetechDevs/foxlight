@@ -22,12 +22,14 @@ export function BottomSheet({
   title,
   subtitle,
   onClose,
+  scrollable = false,
   children,
 }: {
   visible: boolean;
   title: string;
   subtitle?: string;
   onClose: () => void;
+  scrollable?: boolean;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -69,29 +71,36 @@ export function BottomSheet({
   const sheet = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
   const backdrop = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - y.get() / 400) }));
 
+  const header = (
+    <View>
+      <View style={styles.handle} />
+      <View style={styles.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>{title}</Text>
+          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        </View>
+        <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close" style={styles.close}>
+          <View style={styles.closeDisc}>
+            <Icon name="close" size={18} color={colors.muted} />
+          </View>
+        </Pressable>
+      </View>
+    </View>
+  );
+  const panel = (
+    <Animated.View style={[styles.sheet, { paddingBottom: insets.bottom + space.lg }, sheet]}>
+      {scrollable ? <GestureDetector gesture={pan}>{header}</GestureDetector> : header}
+      {children}
+    </Animated.View>
+  );
+
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Animated.View style={[styles.backdrop, backdrop]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         </Animated.View>
-        <GestureDetector gesture={pan}>
-          <Animated.View style={[styles.sheet, { paddingBottom: insets.bottom + space.lg }, sheet]}>
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.title}>{title}</Text>
-                {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-              </View>
-              <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close" style={styles.close}>
-                <View style={styles.closeDisc}>
-                  <Icon name="close" size={18} color={colors.muted} />
-                </View>
-              </Pressable>
-            </View>
-            {children}
-          </Animated.View>
-        </GestureDetector>
+        {scrollable ? panel : <GestureDetector gesture={pan}>{panel}</GestureDetector>}
       </GestureHandlerRootView>
     </Modal>
   );

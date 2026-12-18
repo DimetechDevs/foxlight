@@ -36,7 +36,7 @@ const DEFAULTS: Settings = {
   subtitleLang: 'English',
   streamQuality: null,
   wifiOnly: true,
-  downloadConnections: 6,
+  downloadConnections: 2,
   smartDownloads: false,
   hiddenUnlocked: false,
   showAdult: false,

@@ -16,7 +16,7 @@ const MIN_SCALE = 0.65;
 const MAX_SCALE = 1.6;
 const SIZE_STEPS = [0.75, 1, 1.45];
 const MARGIN = 12;
-const TAB_BAR = TAB_BAR_HEIGHT + 8; // stay clear of the floating tab bar
+const TAB_BAR = TAB_BAR_HEIGHT + 8; // stay clear of the tab bar
 const SPRING = { damping: 20, stiffness: 220, mass: 0.7 };
 
 // Where the window was left, so it reappears in the same spot and size
@@ -168,6 +168,8 @@ function MiniWindow({ player }: { player: VideoPlayer }) {
       <Animated.View style={[styles.window, frame]}>
         <VideoView
           player={player}
+          surfaceType="textureView"
+          useExoShutter
           style={StyleSheet.absoluteFill}
           nativeControls={false}
           contentFit="contain"

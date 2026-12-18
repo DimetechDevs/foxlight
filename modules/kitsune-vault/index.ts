@@ -30,6 +30,13 @@ type Events = {
 };
 
 declare class KitsuneVaultModule extends NativeModule<Events> {
+  offerSeriesTransfer(manifest: string, files: string[], hotspot: boolean): Promise<{
+    network?: string; password?: string; pin?: string; code?: string;
+  }>;
+  receiveSeries(code: string, id: string): Promise<string>;
+  seriesTransferProgress(): { bytes: number; total: number; status: string; message: string };
+  cancelSeriesTransfer(): void;
+  openSeriesWifiSettings(): Promise<void>;
   /** Downloads and (optionally) re-encrypts one segment. Resolves with bytes written. */
   downloadSegment(options: DownloadSegmentOptions): Promise<number>;
   /** Bytes received so far by this tag's segments that are still downloading */

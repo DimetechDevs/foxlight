@@ -27,12 +27,12 @@ export function useRecentHistory() {
 }
 
 export function ContinueCard({ entry, width = 220 }: { entry: HistoryEntry; width?: number }) {
-  const pct = entry.duration > 0 ? Math.min(1, entry.position / entry.duration) : 0;
+  const pct = entry.duration > 0 ? Math.max(0, Math.min(1, entry.position / entry.duration)) : 0;
   return (
     <PressableScale
       onPress={() => openEpisode(entry)}
       accessibilityRole="button"
-      accessibilityLabel={`Continue ${entry.title}, episode ${entry.episode}`}
+      accessibilityLabel={`Continue ${entry.title}, episode ${entry.episode}, ${entry.audio}${entry.duration > 0 ? `, ${Math.round(pct * 100)} percent watched` : ''}`}
       style={{ width }}>
       <View style={[styles.frame, { width, height: width * 0.56 }]}>
         <Image source={entry.cover} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -61,7 +61,7 @@ export function ContinueShelf({ items }: { items: HistoryEntry[] }) {
       keyExtractor={(e) => String(e.animeId)}
       renderItem={({ item }) => <ContinueCard entry={item} />}
       {...LEAN_SHELF}
-      contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.md, paddingBottom: space.sm }}
+      contentContainerStyle={{ paddingHorizontal: space.lg + space.xs, gap: space.md, paddingBottom: space.sm }}
       showsHorizontalScrollIndicator={false}
     />
   );
@@ -92,6 +92,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   fill: { height: 4, backgroundColor: colors.accent },
-  title: { color: colors.text, fontSize: 13, fontWeight: '600', marginTop: space.sm },
-  meta: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  title: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '600', marginTop: space.sm },
+  meta: { color: colors.muted, fontSize: 12, lineHeight: 16, marginTop: 2 },
 });

@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Paths } from 'expo-file-system';
 import { router } from 'expo-router';
-import { Children, Fragment, ReactNode, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { IconTile, Section, SettingRow, settingsListStyles } from '@/components/settings-list';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { formatBytes } from '@/components/download-button';
 import { Icon, IconName } from '@/components/icon';
@@ -18,17 +19,12 @@ import { clearHistory } from '@/lib/library';
 import { normalizeServerUrl, SERVER_PRESETS, Settings, useSettings } from '@/lib/settings';
 import { colors, font, radius, space } from '@/lib/theme';
 
-const continuous = Platform.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : null;
-
-// Every icon tile uses the app accent; colour is kept for meaning (status, destructive rows)
 const TINT = {
   server: colors.accent,
-  playback: colors.accent,
-  subtitles: colors.accent,
-  quality: colors.accent,
-  downloads: colors.accent,
-  data: colors.accent,
-  about: colors.accent,
+  playback: '#B8ACFA',
+  downloads: '#83CDBB',
+  data: '#9FBCE8',
+  about: '#C2B6A5',
 } as const;
 
 const SUBTITLE_LANGS = ['English', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Arabic'];
@@ -40,9 +36,10 @@ const QUALITIES: { value: number | null; label: string; sub: string }[] = [
   { value: 360, label: '360p', sub: 'Lowest data use' },
 ];
 const CONNECTIONS = [
-  { value: 2, sub: 'Gentle on slow or busy servers' },
+  { value: 1, sub: 'Lowest load for shared Wi-Fi' },
+  { value: 2, sub: 'Recommended for family downloads' },
   { value: 4, sub: 'Balanced' },
-  { value: 6, sub: 'Fast (recommended)' },
+  { value: 6, sub: 'Fast on stable connections' },
   { value: 8, sub: 'Fastest; lower it if downloads fail' },
 ];
 
@@ -140,43 +137,27 @@ export default function SettingsScreen() {
   const statusColor = testing || status.isFetching ? colors.muted : status.isError ? colors.danger : colors.success;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <Text style={styles.h1} accessibilityRole="header">Settings</Text>
+      </View>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: insets.top + space.md, paddingHorizontal: space.lg, paddingBottom: space.xxl }}>
-        <Text style={styles.h1} accessibilityRole="header">
-          Settings
-        </Text>
-
-        {/* Connection overview */}
-        <View style={styles.hero}>
-          <View style={[styles.heroIcon, { backgroundColor: tintBg(TINT.server) }]}>
-            <Icon name="server" size={26} color={TINT.server} />
-          </View>
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={styles.heroTitle}>{serverName}</Text>
-            <View style={styles.statusRow} accessibilityLiveRegion="polite">
-              <View style={[styles.dot, { backgroundColor: statusColor }]} />
-              <Text style={styles.heroSub} numberOfLines={1}>
-                {statusText}
-              </Text>
-            </View>
-          </View>
-          <Pressable
-            onPress={() => status.refetch()}
-            disabled={status.isFetching}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel="Check connection again"
-            style={({ pressed }) => [styles.roundBtn, (pressed || status.isFetching) && { opacity: 0.5 }]}>
-            <Icon name="refresh" size={18} color={colors.text} />
-          </Pressable>
-        </View>
-
+        contentContainerStyle={styles.content}>
         <Section
           title="Server"
+          tint={TINT.server}
           footer="Server 1 works from anywhere. Home PC works when your phone is on the same Wi-Fi as your PC.">
           <SettingRow icon="server" tint={TINT.server} title="Source" value={serverName} onPress={() => setSheet('server')} />
+          <SettingRow
+            icon="refresh"
+            tint={TINT.server}
+            title="Check connection"
+            subtitle={statusText}
+            subtitleColor={statusColor}
+            busy={testing || status.isFetching}
+            onPress={() => status.refetch()}
+          />
           {editing ? (
             <View style={styles.editor}>
               <TextInput
@@ -230,7 +211,7 @@ export default function SettingsScreen() {
           )}
         </Section>
 
-        <Section title="Playback">
+        <Section title="Playback" tint={TINT.playback}>
           <SettingRow
             icon="headphones"
             tint={TINT.playback}
@@ -240,14 +221,14 @@ export default function SettingsScreen() {
           />
           <SettingRow
             icon="subtitles"
-            tint={TINT.subtitles}
+            tint={TINT.playback}
             title="Subtitle language"
             value={settings.subtitleLang}
             onPress={() => setSheet('subs')}
           />
           <SettingRow
             icon="hd"
-            tint={TINT.quality}
+            tint={TINT.playback}
             title="Streaming quality"
             value={settings.streamQuality ? `${settings.streamQuality}p` : 'Auto'}
             onPress={() => setSheet('quality')}
@@ -269,7 +250,8 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Section title="Downloads" footer="Downloads ask for a quality each time and play only inside Foxlight.">
+        <Section title="Downloads" tint={TINT.downloads} footer="Downloads play offline inside Foxlight.">
+          <SettingRow icon="download-outline" tint={TINT.downloads} title="Receive a series" subtitle="Transfer downloads over Wi-Fi" onPress={() => router.push('/transfer')} />
           <SwitchRow
             icon="wifi-outline"
             tint={TINT.downloads}
@@ -289,7 +271,7 @@ export default function SettingsScreen() {
           <SettingRow
             icon="plugs"
             tint={TINT.downloads}
-            title="Connections per download"
+            title="Maximum download connections"
             value={String(settings.downloadConnections)}
             onPress={() => setSheet('connections')}
           />
@@ -303,7 +285,7 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Section title="Data">
+        <Section title="Data" tint={TINT.data}>
           <SettingRow
             icon="history"
             tint={TINT.data}
@@ -327,28 +309,14 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Section title="About">
-          {DEVELOPER.name ? (
-            <View style={styles.devRow}>
-              <View style={styles.devAvatar}>
-                <Text style={styles.devInitial}>{DEVELOPER.name.charAt(0).toUpperCase()}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle}>{DEVELOPER.name}</Text>
-                <Text style={styles.rowSub}>{DEVELOPER.tagline ?? 'Developer'}</Text>
-              </View>
-            </View>
-          ) : null}
-          {DEVELOPER.links.map((link) => (
-            <SettingRow
-              key={link.url}
-              icon={link.icon}
-              tint={TINT.about}
-              title={link.label}
-              external
-              onPress={() => Linking.openURL(link.url).catch(() => showToast('Could not open that link'))}
-            />
-          ))}
+        <Section title="About" tint={TINT.about}>
+          <SettingRow
+            icon="info"
+            tint={TINT.about}
+            title="Developer"
+            subtitle={DEVELOPER.name}
+            onPress={() => router.push('/developer')}
+          />
           <SettingRow
             icon="arrow-down-circle-outline"
             tint={TINT.about}
@@ -380,7 +348,7 @@ export default function SettingsScreen() {
         </Section>
 
         {settings.hiddenUnlocked ? (
-          <Section title="Hidden" footer="18+ anime show up in search and browse. They can be watched but never downloaded.">
+          <Section title="Hidden" tint={TINT.about} footer="18+ anime show up in search and browse. They can be watched but never downloaded.">
             <SwitchRow
               icon="lock-outline"
               tint={TINT.about}
@@ -403,7 +371,6 @@ export default function SettingsScreen() {
         ) : null}
       </ScrollView>
       {/* Keeps scrolled rows from running under the status bar */}
-      <View pointerEvents="none" style={[styles.statusBarBackdrop, { height: insets.top }]} />
 
       <BottomSheet
         visible={confirmAdult}
@@ -479,8 +446,8 @@ export default function SettingsScreen() {
       />
       <ChoiceSheet
         visible={sheet === 'connections'}
-        title="Connections per download"
-        subtitle="How many pieces of an episode download at once"
+        title="Maximum download connections"
+        subtitle="One episode at a time. Foxlight slows down automatically when the server is busy."
         options={CONNECTIONS.map((c) => ({ value: String(c.value), label: String(c.value), sub: c.sub }))}
         selected={String(settings.downloadConnections)}
         onPick={(v) => {
@@ -494,97 +461,6 @@ export default function SettingsScreen() {
 }
 
 // ---------- building blocks ----------
-
-const tintBg = (hex: string) => `${hex}2E`; // ~18% alpha
-
-/** A titled, rounded group of rows with hairline dividers between them */
-function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
-  const rows = Children.toArray(children).filter(Boolean);
-  return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle} accessibilityRole="header">
-        {title}
-      </Text>
-      <View style={styles.group}>
-        {rows.map((row, i) => (
-          <Fragment key={i}>
-            {i > 0 ? <View style={styles.divider} /> : null}
-            {row}
-          </Fragment>
-        ))}
-      </View>
-      {footer ? <Text style={styles.footer}>{footer}</Text> : null}
-    </View>
-  );
-}
-
-function IconTile({ icon, tint }: { icon: IconName; tint: string }) {
-  return (
-    <View style={[styles.tile, { backgroundColor: tintBg(tint) }]}>
-      <Icon name={icon} size={18} color={tint} />
-    </View>
-  );
-}
-
-function SettingRow({
-  icon,
-  tint,
-  title,
-  subtitle,
-  value,
-  valueLabel,
-  action,
-  danger,
-  external,
-  onPress,
-}: {
-  icon: IconName;
-  tint: string;
-  title: string;
-  subtitle?: string;
-  value?: string;
-  /** Spoken instead of `value` (e.g. for a masked address) */
-  valueLabel?: string;
-  /** Trailing text button instead of a chevron */
-  action?: string;
-  danger?: boolean;
-  external?: boolean;
-  onPress?: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      accessibilityRole={onPress ? (external ? 'link' : 'button') : 'text'}
-      accessibilityLabel={[title, valueLabel ?? value, subtitle].filter(Boolean).join(', ')}
-      accessibilityHint={external ? 'Opens outside the app' : undefined}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <IconTile icon={icon} tint={tint} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.rowTitle, danger && { color: colors.danger }]} numberOfLines={1}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text style={styles.rowSub} numberOfLines={2}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
-      {value ? (
-        <Text style={styles.value} numberOfLines={1}>
-          {value}
-        </Text>
-      ) : null}
-      {action ? (
-        <Text style={styles.action}>{action}</Text>
-      ) : external ? (
-        <Icon name="external" size={16} color={colors.muted} />
-      ) : onPress && !danger ? (
-        <Icon name="chevron-forward" size={16} color={colors.muted} />
-      ) : null}
-    </Pressable>
-  );
-}
 
 function SwitchRow({
   icon,
@@ -614,13 +490,9 @@ function SwitchRow({
         <Text style={styles.rowTitle}>{title}</Text>
         {subtitle ? <Text style={styles.rowSub}>{subtitle}</Text> : null}
       </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ true: colors.accent, false: colors.border }}
-        thumbColor={colors.text}
-        importantForAccessibility="no-hide-descendants"
-      />
+      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <Switch value={value} trackColor={{ true: colors.accent, false: colors.border }} thumbColor={colors.text} />
+      </View>
     </Pressable>
   );
 }
@@ -670,67 +542,11 @@ function ChoiceSheet({
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, ...font.largeTitle, marginBottom: space.lg },
-  statusBarBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: colors.bg },
-
-  hero: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    padding: space.lg,
-    borderRadius: radius.xl,
-    backgroundColor: colors.surface,
-    ...continuous,
-  },
-  heroIcon: { width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', ...continuous },
-  heroTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  heroSub: { flex: 1, color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  roundBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceAlt,
-  },
-
-  section: { marginTop: space.xl },
-  sectionTitle: {
-    color: colors.muted,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: space.sm,
-    marginLeft: space.lg,
-  },
-  group: {
-    borderRadius: radius.xl,
-    backgroundColor: colors.surface,
-    overflow: 'hidden',
-    ...continuous,
-  },
-  footer: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: space.sm, marginHorizontal: space.lg },
-  // Starts after the icon tile, like native grouped lists
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: space.lg + 32 + space.md },
-
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    minHeight: 56,
-    paddingVertical: space.sm + 2,
-    paddingHorizontal: space.lg,
-  },
-  rowPressed: { backgroundColor: colors.surfaceAlt },
-  tile: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center', ...continuous },
-  rowTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  rowSub: { color: colors.muted, fontSize: 12, lineHeight: 16, marginTop: 2 },
-  value: { maxWidth: '45%', color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
-  action: { color: colors.accent, fontSize: 14, fontWeight: '700' },
-
+  ...settingsListStyles,
+  screen: { flex: 1, backgroundColor: colors.bg },
+  header: { paddingHorizontal: space.lg + space.xs, paddingTop: space.md, paddingBottom: space.sm },
+  h1: { color: colors.text, ...font.title2, fontSize: 26, lineHeight: 32 },
+  content: { paddingHorizontal: space.lg + space.xs, paddingTop: space.sm, paddingBottom: space.sm },
   editor: { padding: space.lg, gap: space.md },
   input: {
     height: 46,
@@ -743,17 +559,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   error: { color: colors.danger, fontSize: 13 },
-
-  devRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
-  devAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  devInitial: { color: colors.accent, fontSize: 18, fontWeight: '800' },
 
   choice: {
     flexDirection: 'row',

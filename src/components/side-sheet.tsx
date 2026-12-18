@@ -1,5 +1,5 @@
 import { ReactNode, useEffect } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
@@ -11,10 +11,9 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { Icon } from '@/components/icon';
-import { colors, space } from '@/lib/theme';
+import { PlayerIcon } from '@/components/player-icon';
+import { colors, font, radius, space } from '@/lib/theme';
 
-const WIDTH = 340;
 const SPRING = { damping: 22, stiffness: 240, mass: 0.8 };
 const DISMISS_DISTANCE = 90;
 const DISMISS_VELOCITY = 800;
@@ -26,25 +25,30 @@ const DISMISS_VELOCITY = 800;
 export function SideSheet({
   visible,
   title,
+  subtitle,
   onClose,
   scroll = true,
   children,
 }: {
   visible: boolean;
   title: string;
+  subtitle?: string;
   onClose: () => void;
   /** Wrap children in a ScrollView; pass false when children is already a list */
   scroll?: boolean;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const width = Math.min(windowWidth - space.lg, Math.max(320, windowWidth * 0.48), 420) + insets.right;
+  const panelWidth = Math.min(width, windowWidth);
   const reduceMotion = useReducedMotion();
-  const x = useSharedValue(WIDTH);
+  const x = useSharedValue(panelWidth);
 
   useEffect(() => {
     if (visible) x.set(reduceMotion ? 0 : withSpring(0, SPRING));
-    else x.set(WIDTH);
-  }, [visible, reduceMotion, x]);
+    else x.set(panelWidth);
+  }, [visible, reduceMotion, panelWidth, x]);
 
   const pan = usePanGesture({
     activeOffsetX: 12, // only rightward drags; vertical drags stay with the list
@@ -57,11 +61,11 @@ export function SideSheet({
       'worklet';
       if (e.translationX > DISMISS_DISTANCE || e.velocityX > DISMISS_VELOCITY) {
         if (reduceMotion) {
-          x.set(WIDTH);
+          x.set(panelWidth);
           scheduleOnRN(onClose);
         } else {
           x.set(
-            withTiming(WIDTH, { duration: 160 }, (finished) => {
+            withTiming(panelWidth, { duration: 160 }, (finished) => {
               if (finished) scheduleOnRN(onClose);
             }),
           );
@@ -73,29 +77,31 @@ export function SideSheet({
   });
 
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - x.get() / WIDTH }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - x.get() / panelWidth) }));
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose} supportedOrientations={['landscape']}>
       {/* Modals render in their own window on Android, so they need their own gesture root */}
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close panel" />
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} importantForAccessibility="no" />
         </Animated.View>
         <GestureDetector gesture={pan}>
-          <Animated.View style={[styles.sheet, { paddingRight: insets.right + space.md }, sheetStyle]}>
+          <Animated.View accessibilityViewIsModal style={[styles.sheet, { width: panelWidth, paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom }, sheetStyle]}>
             <View style={styles.header}>
-              <Text style={styles.title}>{title}</Text>
+              <View style={styles.heading}>
+                <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+                {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
+              </View>
               <Pressable
                 onPress={onClose}
-                hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
-                style={styles.close}>
-                <Icon name="close" size={22} color={colors.text} />
+                accessibilityLabel={`Close ${title.toLowerCase()}`}
+                style={({ pressed }) => [styles.close, pressed && styles.closePressed]}>
+                <PlayerIcon name="close" size={20} color={colors.text} />
               </Pressable>
             </View>
-            {scroll ? <ScrollView style={{ flex: 1 }}>{children}</ScrollView> : <View style={{ flex: 1 }}>{children}</View>}
+            {scroll ? <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>{children}</ScrollView> : <View style={styles.content}>{children}</View>}
           </Animated.View>
         </GestureDetector>
       </GestureHandlerRootView>
@@ -110,12 +116,22 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     right: 0,
-    width: WIDTH,
     backgroundColor: colors.surface,
-    paddingTop: space.md,
-    paddingLeft: space.md,
+    borderTopLeftRadius: radius.xl,
+    borderBottomLeftRadius: radius.xl,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
   },
-  header: { flexDirection: 'row', alignItems: 'center', marginBottom: space.sm },
-  title: { flex: 1, color: colors.text, fontSize: 17, fontWeight: '800', paddingHorizontal: space.sm },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg,
+    paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+  },
+  heading: { flex: 1, gap: 2 },
+  title: { color: colors.text, ...font.title2 },
+  subtitle: { color: colors.muted, ...font.footnote },
+  close: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  closePressed: { backgroundColor: colors.surfaceAlt },
+  content: { flex: 1 },
+  scrollContent: { padding: space.md, paddingBottom: space.lg },
 });

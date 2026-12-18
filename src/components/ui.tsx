@@ -82,9 +82,9 @@ export function Chip({ label, active, onPress }: { label: string; active?: boole
   );
 }
 
-export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function SectionTitle({ children, right, gutter = space.lg }: { children: ReactNode; right?: ReactNode; gutter?: number }) {
   return (
-    <View style={styles.sectionRow}>
+    <View style={[styles.sectionRow, { paddingHorizontal: gutter }]}>
       <Text style={styles.section}>{children}</Text>
       {right}
     </View>
@@ -101,10 +101,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: space.sm,
     paddingHorizontal: space.lg,
-    height: 44,
+    minHeight: 44,
+    paddingVertical: space.sm,
     borderRadius: radius.pill,
   },
-  buttonText: { fontSize: 15, fontWeight: '600' },
+  buttonText: { ...font.subhead, fontWeight: '600', textAlign: 'center', flexShrink: 1 },
   chip: {
     paddingHorizontal: space.md,
     height: 36,
@@ -117,9 +118,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: space.lg,
-    marginTop: space.xl,
-    marginBottom: space.md,
+    marginTop: space.md,
+    marginBottom: space.xs,
   },
-  section: { color: colors.text, ...font.title3 },
+  section: { color: colors.text, ...font.title3, flexShrink: 1 },
 });

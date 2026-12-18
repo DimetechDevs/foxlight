@@ -7,7 +7,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   FadeIn,
@@ -27,7 +27,7 @@ import { Button } from '@/components/ui';
 import { getPlayback, playback, usePlayback } from '@/lib/playback';
 import { AudioPref, useSettings } from '@/lib/settings';
 import { formatTime } from '@/lib/subtitles';
-import { colors, radius, space } from '@/lib/theme';
+import { colors, font, radius, space } from '@/lib/theme';
 import Vault from '../../modules/kitsune-vault';
 
 type Params = { id: string; ep: string; audio?: AudioPref; provider?: string };
@@ -81,6 +81,7 @@ function FullPlayer() {
   const videoRef = useRef<VideoView>(null);
 
   const player = usePlayback((s) => s.player);
+  const full = usePlayback((s) => s.mode === 'full');
   const pip = usePlayback((s) => s.pip);
   const isPlaying = usePlayback((s) => s.isPlaying);
   const loadingText = usePlayback((s) => s.loadingText);
@@ -89,6 +90,21 @@ function FullPlayer() {
   const watch = usePlayback((s) => s.watch);
   const time = usePlayback((s) => s.time);
   const upNext = usePlayback((s) => s.upNext);
+  const [surface, setSurface] = useState(0);
+  const rendered = useRef<typeof watch>(null);
+  const recovered = useRef<typeof watch>(null);
+
+  // A landscape transition can leave Android playing audio with no attached picture.
+  // Reattach the view once, keeping the same stream, position and audio session.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !full || pip || !watch || !isPlaying) return;
+    const timer = setTimeout(() => {
+      if (rendered.current === watch || recovered.current === watch) return;
+      recovered.current = watch;
+      setSurface(value => value + 1);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [full, pip, watch, isPlaying]);
 
   // ---- Controls visibility ----
   const [visible, setVisible] = useState(true);
@@ -102,6 +118,10 @@ function FullPlayer() {
     setVisible(true);
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setVisible(false), 4000);
+  };
+  const closePanel = () => {
+    setPanel(null);
+    poke();
   };
 
   // Auto-hide while playing; controls always stay up while paused
@@ -181,13 +201,17 @@ function FullPlayer() {
   const inIntro =
     !!watch && watch.intro.end > watch.intro.start && time >= watch.intro.start && time < watch.intro.end - 1;
 
-  if (!player) return null;
+  if (!player || !full) return null;
 
   return (
     <View style={styles.root}>
       <VideoView
+        key={surface}
         ref={videoRef}
         player={player}
+        surfaceType="textureView"
+        useExoShutter
+        onFirstFrameRender={() => { rendered.current = watch; }}
         style={StyleSheet.absoluteFill}
         nativeControls={false}
         contentFit={fit}
@@ -312,9 +336,9 @@ function FullPlayer() {
         </>
       )}
 
-      <SubtitlesSheet visible={panel === 'subs'} onClose={() => setPanel(null)} />
-      <SettingsSheet visible={panel === 'settings'} onClose={() => setPanel(null)} />
-      <EpisodesSheet visible={panel === 'episodes'} onClose={() => setPanel(null)} />
+      <SubtitlesSheet visible={panel === 'subs'} onClose={closePanel} />
+      <SettingsSheet visible={panel === 'settings'} onClose={closePanel} />
+      <EpisodesSheet visible={panel === 'episodes'} onClose={closePanel} />
     </View>
   );
 }
@@ -380,15 +404,15 @@ function Transport({ onInteract }: { onInteract: () => void }) {
   return (
     <View style={styles.transport} pointerEvents="box-none">
       <IconButton icon="skip-previous" label="Previous episode" size={30} disabled={!hasPrev} onPress={act(playback.prev)} />
-      <IconButton icon="rewind-10" label="Back 10 seconds" size={34} onPress={act(() => playback.seekBy(-10))} />
+      <IconButton icon="rewind-10" label="Back 10 seconds" caption="10" onPress={act(() => playback.seekBy(-10))} />
       <Pressable
         onPress={act(playback.togglePlay)}
         accessibilityRole="button"
         accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-        style={({ pressed }) => [styles.playBtn, pressed && { transform: [{ scale: 0.94 }] }]}>
-        <PlayerIcon name={isPlaying ? 'pause' : 'play'} size={44} color="#fff" />
+        style={({ pressed }) => [styles.playBtn, pressed && { opacity: 0.8 }]}>
+        <PlayerIcon name={isPlaying ? 'pause' : 'play'} size={37} color="#111" />
       </Pressable>
-      <IconButton icon="forward-10" label="Forward 10 seconds" size={34} onPress={act(() => playback.seekBy(10))} />
+      <IconButton icon="forward-10" label="Forward 10 seconds" caption="10" onPress={act(() => playback.seekBy(10))} />
       <IconButton icon="skip-next" label="Next episode" size={30} disabled={!hasNext} onPress={act(playback.next)} />
     </View>
   );
@@ -566,16 +590,42 @@ function SubtitlesSheet({ visible, onClose }: { visible: boolean; onClose: () =>
   };
   return (
     <SideSheet visible={visible} title="Subtitles" onClose={onClose}>
-      <Option label="Off" active={subIndex === -1} onPress={() => pick(-1)} />
-      {subtitles.map((s, i) => (
-        <Option key={s.url} label={s.label} active={i === subIndex} onPress={() => pick(i)} />
-      ))}
-      {!subtitles.length ? <Text style={styles.sheetNote}>This server has no subtitle files.</Text> : null}
+      {subtitles.length ? (
+        <View accessibilityRole="radiogroup" accessibilityLabel="Subtitle tracks" style={styles.subtitleGroup}>
+          {[{ label: 'Off', url: '' }, ...subtitles].map((track, position) => {
+            const index = position - 1;
+            const selected = index === subIndex;
+            return (
+              <Pressable
+                key={`${track.url}:${index}`}
+                onPress={() => pick(index)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                style={({ pressed }) => [styles.subtitleRow, position > 0 && styles.subtitleDivider,
+                  selected && styles.drawerSelected, pressed && styles.drawerPressed]}>
+                <PlayerIcon name={index === -1 ? 'subtitles-off' : 'subtitles-on'} size={20} color={selected ? colors.accent : colors.muted} />
+                <Text style={[styles.drawerTitle, styles.subtitleLabel]}>{track.label || `Track ${position}`}</Text>
+                <View style={styles.drawerIndicator}>
+                  {selected && <PlayerIcon name="check" size={20} color={colors.accent} />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : (
+        <View style={styles.drawerEmpty}>
+          <PlayerIcon name="subtitles-off" size={28} color={colors.muted} />
+          <Text style={styles.drawerEmptyText}>No subtitles available for this playback source.</Text>
+        </View>
+      )}
     </SideSheet>
   );
 }
 
 function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  useEffect(() => {
+    if (visible) playback.requestQualities();
+  }, [visible]);
   const rate = usePlayback((s) => s.rate);
   const maxHeight = usePlayback((s) => s.maxHeight);
   const candidates = usePlayback((s) => s.candidates);
@@ -655,24 +705,52 @@ function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => 
 function EpisodesSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const nav = usePlayback((s) => s.nav);
   const navIndex = usePlayback((s) => s.navIndex);
+  const title = usePlayback((s) => s.animeTitle);
+  const { fontScale } = useWindowDimensions();
+  const rowHeight = Math.max(78, Math.ceil((font.footnote.lineHeight + font.subhead.lineHeight * 2) * fontScale) + space.md * 2);
   return (
-    <SideSheet visible={visible} title="Episodes" scroll={false} onClose={onClose}>
-      <FlatList
+    <SideSheet visible={visible} title="Episodes" subtitle={title} scroll={false} onClose={onClose}>
+      {visible && <FlatList
         data={nav}
+        extraData={navIndex}
         keyExtractor={(e) => String(e.number)}
-        initialScrollIndex={Math.max(0, navIndex)}
-        getItemLayout={(_, i) => ({ length: 48, offset: 48 * i, index: i })}
-        renderItem={({ item, index }) => (
-          <Option
-            label={`${item.number}. ${item.title}`}
-            active={index === navIndex}
-            onPress={() => {
-              onClose();
-              if (index !== navIndex) playback.goTo(item.number);
-            }}
-          />
-        )}
-      />
+        initialScrollIndex={navIndex > 0 ? Math.max(0, navIndex - 1) : undefined}
+        getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
+        contentContainerStyle={styles.episodeList}
+        initialNumToRender={8}
+        windowSize={5}
+        ListEmptyComponent={<Text style={styles.drawerEmptyText}>No episodes available for this audio track.</Text>}
+        renderItem={({ item, index }) => {
+          const selected = index === navIndex;
+          const episodeLabel = `Episode ${item.number}`;
+          return (
+            <Pressable
+              onPress={() => {
+                onClose();
+                if (!selected) playback.goTo(item.number);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={[episodeLabel, item.title, selected ? 'Current episode' : null].filter(Boolean).join(', ')}
+              accessibilityState={{ selected }}
+              style={({ pressed }) => [styles.episodeDrawerRow, { height: rowHeight },
+                selected && styles.drawerSelected, pressed && styles.drawerPressed]}>
+              <View style={styles.episodeDrawerImage}>
+                <PlayerIcon name="play" size={20} color={selected ? colors.accent : colors.muted} />
+                {item.image ? <Image source={item.image} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={item.image} /> : null}
+              </View>
+              <View style={styles.episodeDrawerText}>
+                <Text numberOfLines={1} style={[styles.episodeDrawerMeta, selected && styles.drawerAccent]}>
+                  {episodeLabel}{selected ? ' · Current' : ''}
+                </Text>
+                {item.title && item.title !== episodeLabel ? <Text numberOfLines={2} style={styles.drawerTitle}>{item.title}</Text> : null}
+              </View>
+              <View style={styles.drawerIndicator}>
+                {selected && <PlayerIcon name="check" size={20} color={colors.accent} />}
+              </View>
+            </Pressable>
+          );
+        }}
+      />}
     </SideSheet>
   );
 }
@@ -687,6 +765,7 @@ function levelIcon(kind: 'brightness' | 'volume', value: number): PlayerIconName
 function IconButton({
   icon,
   label,
+  caption,
   onPress,
   size = 24,
   disabled,
@@ -694,6 +773,7 @@ function IconButton({
 }: {
   icon: PlayerIconName;
   label: string;
+  caption?: string;
   onPress: () => void;
   size?: number;
   disabled?: boolean;
@@ -709,6 +789,7 @@ function IconButton({
       accessibilityState={{ disabled: !!disabled, selected: !!active }}
       style={({ pressed }) => [styles.iconBtn, pressed && styles.iconPressed, disabled && { opacity: 0.3 }]}>
       <PlayerIcon name={icon} size={size} color={active ? colors.accent : '#fff'} />
+      {caption ? <Text style={styles.transportCaption}>{caption}</Text> : null}
     </Pressable>
   );
 }
@@ -791,17 +872,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: space.xxl,
+    gap: space.md,
   },
+  transportCaption: { color: '#fff', fontSize: 12, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
   playBtn: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.28)',
+    backgroundColor: 'rgba(255,255,255,0.94)',
   },
 
   bottomGradient: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 60 },
@@ -943,6 +1023,22 @@ const styles = StyleSheet.create({
   choiceActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
   choiceText: { color: colors.text, fontSize: 13, fontWeight: '600' },
   sheetNote: { color: colors.muted, fontSize: 13, padding: space.sm },
+  episodeList: { paddingHorizontal: space.md, paddingVertical: space.sm },
+  episodeDrawerRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.md, borderRadius: radius.lg },
+  episodeDrawerImage: { width: 80, height: 46, overflow: 'hidden', borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  episodeDrawerText: { flex: 1, gap: 2 },
+  episodeDrawerMeta: { color: colors.muted, ...font.footnote, fontVariant: ['tabular-nums'] },
+  drawerTitle: { flexShrink: 1, color: colors.text, ...font.subhead, fontWeight: '600' },
+  drawerAccent: { color: colors.accent },
+  drawerSelected: { backgroundColor: colors.accentSoft },
+  drawerPressed: { opacity: 0.7 },
+  drawerIndicator: { width: 24, alignItems: 'center', justifyContent: 'center' },
+  subtitleGroup: { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.bg },
+  subtitleRow: { minHeight: 56, paddingHorizontal: space.lg, paddingVertical: space.sm, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  subtitleDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  subtitleLabel: { flex: 1 },
+  drawerEmpty: { padding: space.lg, gap: space.md, alignItems: 'center' },
+  drawerEmptyText: { color: colors.muted, ...font.subhead, textAlign: 'center' },
   option: { height: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.sm, borderRadius: radius.sm },
   optionTall: { height: 58 },
   optionText: { color: colors.text, fontSize: 15, textTransform: 'capitalize' },

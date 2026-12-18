@@ -21,6 +21,7 @@ import {
   pauseDownload,
   resumeAll,
   resumeDownload,
+  retryFailedDownloads,
   storageUsed,
   useDownloads,
 } from '@/lib/downloads';
@@ -58,8 +59,10 @@ export default function DownloadsScreen() {
   const [deleting, setDeleting] = useState(false);
 
   const all = Object.values(entries);
+  const shareable = new Set(all.filter((entry) => entry.status === 'done').map((entry) => entry.animeId));
   const busy = all.filter((e) => e.status === 'downloading' || e.status === 'queued');
   const pausedCount = all.filter((e) => e.status === 'paused').length;
+  const failedCount = all.filter((e) => e.status === 'error').length;
   const runningCount = all.filter((e) => e.status === 'downloading').length;
   const counts = {
     all: all.length,
@@ -188,6 +191,17 @@ export default function DownloadsScreen() {
         </Text>
       </View>
 
+      {!selecting && (
+        <Pressable
+          onPress={() => router.push('/transfer')}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.receiveRow, pressed && styles.roundBtnPressed]}>
+          <Icon name="download-outline" size={20} color={colors.accent} />
+          <Text style={styles.receiveLabel}>Receive a series</Text>
+          <Icon name="chevron-forward" size={16} color={colors.muted} />
+        </Pressable>
+      )}
+
       {!selecting && (busy.length > 0 || pausedCount > 0) ? (
         <View style={styles.queueRow}>
           <Text style={styles.queueText} accessibilityLiveRegion="polite">
@@ -207,6 +221,17 @@ export default function DownloadsScreen() {
           </Pressable>
         </View>
       ) : null}
+
+      {!selecting && failedCount > 0 && (
+        <View style={styles.queueRow}>
+          <Text style={styles.queueText}>{failedCount} failed</Text>
+          <Pressable onPress={retryFailedDownloads} accessibilityRole="button"
+            style={({ pressed }) => [styles.queueBtn, pressed && { opacity: 0.6 }]}>
+            <Icon name="refresh" size={16} color={colors.accent} />
+            <Text style={styles.textBtnLabel}>Retry all failed</Text>
+          </Pressable>
+        </View>
+      )}
 
       {blocked ? (
         <View style={styles.banner}>
@@ -254,6 +279,7 @@ export default function DownloadsScreen() {
             const n = ids.filter((id) => picked.has(id)).length;
             return (
               <FolderHeader
+                canSend={shareable.has(section.first.animeId)}
                 first={section.first}
                 all={section.all}
                 open={section.open}
@@ -271,7 +297,6 @@ export default function DownloadsScreen() {
               selected={selecting ? picked.has(item.id) : undefined}
               onSelect={() => togglePick([item.id])}
               onLongPress={() => (selecting ? togglePick([item.id]) : startSelecting([item.id]))}
-              onDelete={() => setConfirm([item])}
             />
           )}
           renderSectionFooter={() => <View style={{ height: space.md }} />}
@@ -352,6 +377,7 @@ function Checkbox({ state }: { state: 'all' | 'some' | 'none' }) {
 
 function FolderHeader({
   first,
+  canSend,
   all,
   open,
   onToggle,
@@ -360,6 +386,7 @@ function FolderHeader({
   onLongPress,
 }: {
   first: DownloadEntry;
+  canSend: boolean;
   all: DownloadEntry[];
   open: boolean;
   onToggle: () => void;
@@ -368,49 +395,52 @@ function FolderHeader({
   onSelect: () => void;
   onLongPress: () => void;
 }) {
-  const active = all.filter((e) => e.status !== 'done').length;
+  const ready = all.filter((e) => e.status === 'done').length;
+  const pending = all.length - ready;
   const size = all.reduce((sum, e) => sum + e.bytes, 0);
   const selecting = selection !== undefined;
   return (
     <View style={[styles.folder, open && styles.folderOpen]}>
-      <Pressable
-        onPress={
-          selecting
-            ? onSelect
-            : () => router.push({ pathname: '/anime/[id]', params: { id: String(first.animeId), from: 'downloads' } })
-        }
-        onLongPress={onLongPress}
-        accessibilityRole={selecting ? 'checkbox' : 'button'}
-        accessibilityState={selecting ? { checked: selection === 'all' ? true : selection === 'some' ? 'mixed' : false } : undefined}
-        accessibilityLabel={
-          selecting
-            ? `Select all ${all.length} episodes of ${first.animeTitle}`
-            : `Open ${first.animeTitle}, ${all.length} downloaded episodes`
-        }
-        accessibilityHint={selecting ? undefined : 'Long press to select for deleting'}
-        style={({ pressed }) => [styles.folderMain, pressed && { opacity: 0.7 }]}>
-        {selecting ? <Checkbox state={selection} /> : null}
-        <Image source={first.coverFile || first.cover} style={styles.cover} contentFit="cover" />
-        <View style={{ flex: 1, gap: 6 }}>
-          <Text style={styles.animeTitle} numberOfLines={2}>
-            {first.animeTitle}
-          </Text>
-          <View style={styles.pills}>
-            <Pill icon={open ? 'folder-open' : 'folder'} text={`${all.length} episode${all.length === 1 ? '' : 's'}`} accent />
-            <Pill text={formatBytes(size)} />
-            {active ? <Pill icon="arrow-down-circle-outline" text={`${active} active`} /> : null}
+      <View style={styles.folderTop}>
+        <Pressable
+          onPress={selecting ? onSelect : onToggle}
+          onLongPress={onLongPress}
+          accessibilityRole={selecting ? 'checkbox' : 'button'}
+          accessibilityState={selecting ? { checked: selection === 'all' ? true : selection === 'some' ? 'mixed' : false } : { expanded: open }}
+          accessibilityLabel={selecting ? `Select all episodes of ${first.animeTitle}` : `${first.animeTitle}, ${ready} downloaded`}
+          accessibilityHint={selecting ? undefined : 'Long press to select episodes'}
+          style={({ pressed }) => [styles.folderMain, pressed && { opacity: 0.7 }]}>
+          {selecting ? <Checkbox state={selection} /> : null}
+          <Image source={first.coverFile || first.cover} style={styles.cover} contentFit="cover" />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={styles.animeTitle} numberOfLines={2}>{first.animeTitle}</Text>
+            <Text style={styles.detail}>
+              {ready} downloaded · {formatBytes(size)}{pending ? ` · ${pending} unfinished` : ''}
+            </Text>
           </View>
+          {!selecting && <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />}
+        </Pressable>
+        {selecting && (
+          <Pressable onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }}
+            accessibilityLabel={open ? `Collapse ${first.animeTitle}` : `Expand ${first.animeTitle}`} style={styles.roundBtn}>
+            <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
+          </Pressable>
+        )}
+      </View>
+      {open && !selecting && (
+        <View style={styles.folderActions}>
+          <Pressable style={styles.textBtn} accessibilityRole="button"
+            onPress={() => router.push({ pathname: '/anime/[id]', params: { id: String(first.animeId), from: 'downloads' } })}>
+            <Text style={styles.textBtnLabel}>View series</Text>
+          </Pressable>
+          {canSend && (
+            <Pressable style={styles.textBtn} accessibilityRole="button"
+              onPress={() => router.push({ pathname: '/transfer', params: { animeId: String(first.animeId) } })}>
+              <Text style={styles.textBtnLabel}>Send downloads</Text>
+            </Pressable>
+          )}
         </View>
-      </Pressable>
-      <Pressable
-        onPress={onToggle}
-        hitSlop={4}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={open ? `Collapse ${first.animeTitle}` : `Expand ${first.animeTitle}`}
-        style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
-        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.text} />
-      </Pressable>
+      )}
     </View>
   );
 }
@@ -421,7 +451,6 @@ function EpisodeCard({
   selected,
   onSelect,
   onLongPress,
-  onDelete,
 }: {
   entry: DownloadEntry;
   last: boolean;
@@ -429,7 +458,6 @@ function EpisodeCard({
   selected?: boolean;
   onSelect: () => void;
   onLongPress: () => void;
-  onDelete: () => void;
 }) {
   // The list redraws only when downloads start or finish; this row follows its own progress
   const entry = useDownloads((s) => s.entries[settledEntry.id]) ?? settledEntry;
@@ -443,10 +471,10 @@ function EpisodeCard({
   const detail = done
     ? null
     : entry.status === 'downloading'
-      ? preparing
-        ? 'Preparing… finding a server'
-        : live?.busy
-          ? `${Math.floor(pct * 100)}% · Server busy, resuming shortly`
+      ? live?.retrySeconds
+        ? `${Math.floor(pct * 100)}% · Retrying in ${live.retrySeconds}s`
+        : preparing
+          ? 'Preparing… finding a server'
           : [
             `${Math.floor(pct * 100)}%`,
             live && live.speed > 0 ? formatSpeed(live.speed) : null,
@@ -460,9 +488,7 @@ function EpisodeCard({
           ? `Paused at ${Math.floor(pct * 100)}%`
           : `Failed: ${entry.error ?? 'unknown error'}`;
 
-  const primary: { icon: IconName; label: string; onPress: () => void; filled?: boolean } = done
-    ? { icon: 'play', label: `Play episode ${entry.episode}`, onPress: play, filled: true }
-    : entry.status === 'error'
+  const primary: { icon: IconName; label: string; onPress: () => void } = entry.status === 'error'
       ? { icon: 'refresh', label: 'Retry download', onPress: () => resumeDownload(entry.id) }
       : entry.status === 'paused'
         ? { icon: 'download', label: 'Resume download', onPress: () => resumeDownload(entry.id) }
@@ -487,13 +513,9 @@ function EpisodeCard({
       {selecting ? <Checkbox state={selected ? 'all' : 'none'} /> : null}
       <View style={styles.thumbWrap}>
         <Image source={entry.episodeImage || entry.coverFile || entry.cover} style={styles.thumb} contentFit="cover" />
-        <View style={styles.thumbShade} />
-        <View style={styles.thumbCenter}>
-          {done ? (
-            <View style={[styles.statusDot, { backgroundColor: colors.accent }]}>
-              <Icon name="check" size={14} color="#111" />
-            </View>
-          ) : entry.status === 'error' ? (
+        {!done && <View style={styles.thumbShade} />}
+        {!done && <View style={styles.thumbCenter}>
+          {entry.status === 'error' ? (
             <View style={[styles.statusDot, { backgroundColor: colors.danger }]}>
               <Icon name="alert-circle-outline" size={16} color="#fff" weight="bold" />
             </View>
@@ -506,7 +528,7 @@ function EpisodeCard({
               <Icon name={entry.status === 'paused' ? 'pause' : 'download'} size={14} color="#fff" />
             </ProgressRing>
           )}
-        </View>
+        </View>}
       </View>
 
       <View style={{ flex: 1, gap: 5 }}>
@@ -517,11 +539,9 @@ function EpisodeCard({
           {entry.episodeTitle}
         </Text>
         {done ? (
-          <View style={styles.pills}>
-            {entry.quality ? <Pill text={`${entry.quality}p`} accent /> : null}
-            <Pill text={entry.audio.toUpperCase()} />
-            <Pill text={formatBytes(entry.bytes)} />
-          </View>
+          <Text style={styles.detail}>
+            {[entry.audio === 'dub' ? 'Dub' : 'Sub', entry.quality ? `${entry.quality}p` : null, formatBytes(entry.bytes)].filter(Boolean).join(' · ')}
+          </Text>
         ) : (
           <>
             <Text style={[styles.detail, entry.status === 'error' && { color: colors.danger }]} numberOfLines={1}>
@@ -536,45 +556,28 @@ function EpisodeCard({
         )}
       </View>
 
-      {selecting ? null : (
-        <View style={styles.actions}>
-          <Pressable
-            onPress={primary.onPress}
-            hitSlop={2}
-            accessibilityRole="button"
-            accessibilityLabel={primary.label}
-            style={({ pressed }) => [
-              styles.roundBtn,
-              primary.filled && styles.roundBtnAccent,
-              pressed && (primary.filled ? { opacity: 0.8 } : styles.roundBtnPressed),
-            ]}>
-            <Icon name={primary.icon} size={18} color={primary.filled ? '#111' : colors.text} />
-          </Pressable>
-          <Pressable
-            onPress={onDelete}
-            hitSlop={2}
-            accessibilityRole="button"
-            accessibilityLabel={`Delete episode ${entry.episode}`}
-            style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
-            <Icon name="trash-outline" size={18} color={colors.muted} />
-          </Pressable>
+      {selecting ? null : done ? (
+        <View style={[styles.roundBtn, styles.roundBtnAccent]}>
+          <Icon name="play" size={18} color="#111" />
         </View>
+      ) : (
+        <Pressable
+          onPress={primary.onPress}
+          hitSlop={2}
+          accessibilityRole="button"
+          accessibilityLabel={primary.label}
+          style={({ pressed }) => [styles.roundBtn, pressed && styles.roundBtnPressed]}>
+          <Icon name={primary.icon} size={18} color={colors.text} />
+        </Pressable>
       )}
     </Pressable>
   );
 }
 
-function Pill({ text, icon, accent }: { text: string; icon?: IconName; accent?: boolean }) {
-  return (
-    <View style={[styles.pill, accent && styles.pillAccent]}>
-      {icon ? <Icon name={icon} size={12} color={accent ? colors.accent : colors.muted} /> : null}
-      <Text style={[styles.pillText, accent && { color: colors.accent }]}>{text}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, minHeight: 44 },
+  receiveRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: space.lg, marginTop: space.md, gap: space.md, paddingHorizontal: space.md, borderRadius: radius.lg, backgroundColor: colors.surface },
+  receiveLabel: { flex: 1, color: colors.text, ...font.subhead },
   queueRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -633,9 +636,6 @@ const styles = StyleSheet.create({
 
   // Folder card; when open, the episode cards below continue it as one rounded group
   folder: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
     padding: space.md,
     borderRadius: radius.xl,
     backgroundColor: colors.surface,
@@ -644,22 +644,11 @@ const styles = StyleSheet.create({
     ...continuous,
   },
   folderOpen: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottomWidth: 0 },
+  folderTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  folderActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.xs },
   folderMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
   cover: { width: 56, height: 80, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
   animeTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
-
-  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    height: 22,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-  },
-  pillAccent: { backgroundColor: colors.accentSoft },
-  pillText: { color: colors.muted, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
 
   card: {
     flexDirection: 'row',
@@ -692,7 +681,6 @@ const styles = StyleSheet.create({
   fill: { height: 4, borderRadius: 2, backgroundColor: colors.accent },
   fillPaused: { backgroundColor: colors.muted },
 
-  actions: { gap: space.xs },
   roundBtn: {
     width: 44,
     height: 44,

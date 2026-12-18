@@ -1,190 +1,183 @@
-import type { Icon as PhosphorIcon, IconWeight } from 'phosphor-react-native';
-// Per-icon imports: the package index would pull all ~1,500 icons into the bundle
-import { ArrowCircleDownIcon } from 'phosphor-react-native/src/icons/ArrowCircleDown';
-import { ArrowClockwiseIcon } from 'phosphor-react-native/src/icons/ArrowClockwise';
-import { ArrowCounterClockwiseIcon } from 'phosphor-react-native/src/icons/ArrowCounterClockwise';
-import { ArrowLeftIcon } from 'phosphor-react-native/src/icons/ArrowLeft';
-import { ArrowsOutSimpleIcon } from 'phosphor-react-native/src/icons/ArrowsOutSimple';
-import { BookmarkSimpleIcon } from 'phosphor-react-native/src/icons/BookmarkSimple';
-import { BookmarksSimpleIcon } from 'phosphor-react-native/src/icons/BookmarksSimple';
-import { CaretDownIcon } from 'phosphor-react-native/src/icons/CaretDown';
-import { CaretRightIcon } from 'phosphor-react-native/src/icons/CaretRight';
-import { CaretUpIcon } from 'phosphor-react-native/src/icons/CaretUp';
-import { FolderOpenIcon } from 'phosphor-react-native/src/icons/FolderOpen';
-import { FolderSimpleIcon } from 'phosphor-react-native/src/icons/FolderSimple';
-import { CheckIcon } from 'phosphor-react-native/src/icons/Check';
-import { CheckCircleIcon } from 'phosphor-react-native/src/icons/CheckCircle';
-import { CircleIcon } from 'phosphor-react-native/src/icons/Circle';
-import { ListChecksIcon } from 'phosphor-react-native/src/icons/ListChecks';
-import { MinusCircleIcon } from 'phosphor-react-native/src/icons/MinusCircle';
-import { ClockIcon } from 'phosphor-react-native/src/icons/Clock';
-import { ClosedCaptioningIcon } from 'phosphor-react-native/src/icons/ClosedCaptioning';
-import { CloudArrowDownIcon } from 'phosphor-react-native/src/icons/CloudArrowDown';
-import { CloudSlashIcon } from 'phosphor-react-native/src/icons/CloudSlash';
-import { CornersInIcon } from 'phosphor-react-native/src/icons/CornersIn';
-import { CornersOutIcon } from 'phosphor-react-native/src/icons/CornersOut';
-import { DiscordLogoIcon } from 'phosphor-react-native/src/icons/DiscordLogo';
-import { DownloadSimpleIcon } from 'phosphor-react-native/src/icons/DownloadSimple';
-import { EnvelopeIcon } from 'phosphor-react-native/src/icons/Envelope';
-import { FastForwardIcon } from 'phosphor-react-native/src/icons/FastForward';
-import { GearSixIcon } from 'phosphor-react-native/src/icons/GearSix';
-import { GithubLogoIcon } from 'phosphor-react-native/src/icons/GithubLogo';
-import { GlobeIcon } from 'phosphor-react-native/src/icons/Globe';
-import { HourglassIcon } from 'phosphor-react-native/src/icons/Hourglass';
-import { HouseIcon } from 'phosphor-react-native/src/icons/House';
-import { InfoIcon } from 'phosphor-react-native/src/icons/Info';
-import { LightningIcon } from 'phosphor-react-native/src/icons/Lightning';
-import { LockSimpleIcon } from 'phosphor-react-native/src/icons/LockSimple';
-import { LockSimpleOpenIcon } from 'phosphor-react-native/src/icons/LockSimpleOpen';
-import { MagnifyingGlassIcon } from 'phosphor-react-native/src/icons/MagnifyingGlass';
-import { PauseIcon } from 'phosphor-react-native/src/icons/Pause';
-import { PauseCircleIcon } from 'phosphor-react-native/src/icons/PauseCircle';
-import { PictureInPictureIcon } from 'phosphor-react-native/src/icons/PictureInPicture';
-import { PlayIcon } from 'phosphor-react-native/src/icons/Play';
-import { PlayCircleIcon } from 'phosphor-react-native/src/icons/PlayCircle';
-import { PlaylistIcon } from 'phosphor-react-native/src/icons/Playlist';
-import { ResizeIcon } from 'phosphor-react-native/src/icons/Resize';
-import { RewindIcon } from 'phosphor-react-native/src/icons/Rewind';
-import { SkipBackIcon } from 'phosphor-react-native/src/icons/SkipBack';
-import { SkipForwardIcon } from 'phosphor-react-native/src/icons/SkipForward';
-import { SmileySadIcon } from 'phosphor-react-native/src/icons/SmileySad';
-import { SparkleIcon } from 'phosphor-react-native/src/icons/Sparkle';
-import { StarIcon } from 'phosphor-react-native/src/icons/Star';
-import { CalendarBlankIcon } from 'phosphor-react-native/src/icons/CalendarBlank';
-import { SquaresFourIcon } from 'phosphor-react-native/src/icons/SquaresFour';
-import { TelegramLogoIcon } from 'phosphor-react-native/src/icons/TelegramLogo';
-import { TrashIcon } from 'phosphor-react-native/src/icons/Trash';
-import { WarningCircleIcon } from 'phosphor-react-native/src/icons/WarningCircle';
-import { WifiHighIcon } from 'phosphor-react-native/src/icons/WifiHigh';
-import { XIcon } from 'phosphor-react-native/src/icons/X';
-import { XCircleIcon } from 'phosphor-react-native/src/icons/XCircle';
-import { XLogoIcon } from 'phosphor-react-native/src/icons/XLogo';
-import { BroomIcon } from 'phosphor-react-native/src/icons/Broom';
-import { ClockCounterClockwiseIcon } from 'phosphor-react-native/src/icons/ClockCounterClockwise';
-import { DatabaseIcon } from 'phosphor-react-native/src/icons/Database';
-import { HardDrivesIcon } from 'phosphor-react-native/src/icons/HardDrives';
-import { HeadphonesIcon } from 'phosphor-react-native/src/icons/Headphones';
-import { HighDefinitionIcon } from 'phosphor-react-native/src/icons/HighDefinition';
-import { PlugsIcon } from 'phosphor-react-native/src/icons/Plugs';
-import { SubtitlesIcon } from 'phosphor-react-native/src/icons/Subtitles';
-import { ArrowSquareOutIcon } from 'phosphor-react-native/src/icons/ArrowSquareOut';
-import { ColorValue, Text, View } from 'react-native';
+import { HugeiconsIcon } from '@hugeicons/react-native';
+import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
+import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
+import ArrowLeft02Icon from '@hugeicons/core-free-icons/ArrowLeft02Icon';
+import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
+import Bookmark01Icon from '@hugeicons/core-free-icons/Bookmark01Icon';
+import BookmarkCheck01Icon from '@hugeicons/core-free-icons/BookmarkCheck01Icon';
+import Calendar03Icon from '@hugeicons/core-free-icons/Calendar03Icon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import CancelCircleIcon from '@hugeicons/core-free-icons/CancelCircleIcon';
+import CaptionsIcon from '@hugeicons/core-free-icons/CaptionsIcon';
+import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import CheckmarkCircle02Icon from '@hugeicons/core-free-icons/CheckmarkCircle02Icon';
+import CircleIcon from '@hugeicons/core-free-icons/CircleIcon';
+import CircleArrowDown01Icon from '@hugeicons/core-free-icons/CircleArrowDown01Icon';
+import CleanIcon from '@hugeicons/core-free-icons/CleanIcon';
+import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
+import CloudDownloadIcon from '@hugeicons/core-free-icons/CloudDownloadIcon';
+import CloudOffIcon from '@hugeicons/core-free-icons/CloudOffIcon';
+import DatabaseIcon from '@hugeicons/core-free-icons/DatabaseIcon';
+import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
+import DiscordIcon from '@hugeicons/core-free-icons/DiscordIcon';
+import Download04Icon from '@hugeicons/core-free-icons/Download04Icon';
+import ExpandIcon from '@hugeicons/core-free-icons/ExpandIcon';
+import FastForwardIcon from '@hugeicons/core-free-icons/FastForwardIcon';
+import FlashIcon from '@hugeicons/core-free-icons/FlashIcon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import FolderOpenIcon from '@hugeicons/core-free-icons/FolderOpenIcon';
+import GithubIcon from '@hugeicons/core-free-icons/GithubIcon';
+import Globe02Icon from '@hugeicons/core-free-icons/Globe02Icon';
+import GridViewIcon from '@hugeicons/core-free-icons/GridViewIcon';
+import HdIcon from '@hugeicons/core-free-icons/HdIcon';
+import HeadphonesIcon from '@hugeicons/core-free-icons/HeadphonesIcon';
+import HistoryIcon from '@hugeicons/core-free-icons/HistoryIcon';
+import Home01Icon from '@hugeicons/core-free-icons/Home01Icon';
+import HourglassIcon from '@hugeicons/core-free-icons/HourglassIcon';
+import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import LibraryIcon from '@hugeicons/core-free-icons/LibraryIcon';
+import LinkSquare01Icon from '@hugeicons/core-free-icons/LinkSquare01Icon';
+import LockIcon from '@hugeicons/core-free-icons/LockIcon';
+import LockOpenIcon from '@hugeicons/core-free-icons/LockOpenIcon';
+import Mail01Icon from '@hugeicons/core-free-icons/Mail01Icon';
+import MaximizeScreenIcon from '@hugeicons/core-free-icons/MaximizeScreenIcon';
+import MinimizeScreenIcon from '@hugeicons/core-free-icons/MinimizeScreenIcon';
+import MinusSignCircleIcon from '@hugeicons/core-free-icons/MinusSignCircleIcon';
+import NewTwitterIcon from '@hugeicons/core-free-icons/NewTwitterIcon';
+import NextIcon from '@hugeicons/core-free-icons/NextIcon';
+import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
+import PauseCircleIcon from '@hugeicons/core-free-icons/PauseCircleIcon';
+import PictureInPictureIcon from '@hugeicons/core-free-icons/PictureInPictureIcon';
+import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
+import PlayCircleIcon from '@hugeicons/core-free-icons/PlayCircleIcon';
+import Playlist01Icon from '@hugeicons/core-free-icons/Playlist01Icon';
+import PlugIcon from '@hugeicons/core-free-icons/PlugIcon';
+import PreviousIcon from '@hugeicons/core-free-icons/PreviousIcon';
+import Resize01Icon from '@hugeicons/core-free-icons/Resize01Icon';
+import RewindIcon from '@hugeicons/core-free-icons/RewindIcon';
+import RotateCcwIcon from '@hugeicons/core-free-icons/RotateCcwIcon';
+import RotateCwIcon from '@hugeicons/core-free-icons/RotateCwIcon';
+import Sad01Icon from '@hugeicons/core-free-icons/Sad01Icon';
+import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
+import Settings02Icon from '@hugeicons/core-free-icons/Settings02Icon';
+import SparklesIcon from '@hugeicons/core-free-icons/SparklesIcon';
+import StarIcon from '@hugeicons/core-free-icons/StarIcon';
+import SubtitleIcon from '@hugeicons/core-free-icons/SubtitleIcon';
+import TelegramIcon from '@hugeicons/core-free-icons/TelegramIcon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
+import { type ColorValue, Text, View } from 'react-native';
 
-// One icon vocabulary for the whole app (Phosphor). Outline names render "bold", their
-// filled counterparts render "fill", so active/selected states read clearly.
 const ICONS = {
-  home: [HouseIcon, 'fill'],
-  'home-outline': [HouseIcon, 'bold'],
-  search: [MagnifyingGlassIcon, 'bold'],
-  'search-outline': [MagnifyingGlassIcon, 'regular'],
-  download: [DownloadSimpleIcon, 'bold'],
-  'download-outline': [DownloadSimpleIcon, 'regular'],
-  bookmarks: [BookmarksSimpleIcon, 'fill'],
-  'bookmarks-outline': [BookmarksSimpleIcon, 'bold'],
-  bookmark: [BookmarkSimpleIcon, 'fill'],
-  'bookmark-outline': [BookmarkSimpleIcon, 'bold'],
-  settings: [GearSixIcon, 'fill'],
-  'settings-outline': [GearSixIcon, 'bold'],
-  'cog-outline': [GearSixIcon, 'bold'],
-  play: [PlayIcon, 'fill'],
-  pause: [PauseIcon, 'fill'],
-  'play-circle': [PlayCircleIcon, 'fill'],
-  'pause-circle-outline': [PauseCircleIcon, 'bold'],
-  'skip-next': [SkipForwardIcon, 'fill'],
-  'skip-forward': [SkipForwardIcon, 'fill'],
-  'skip-previous': [SkipBackIcon, 'fill'],
-  rewind: [RewindIcon, 'fill'],
-  'fast-forward': [FastForwardIcon, 'fill'],
-  close: [XIcon, 'bold'],
-  'close-circle': [XCircleIcon, 'fill'],
-  'arrow-back': [ArrowLeftIcon, 'bold'],
-  'chevron-down': [CaretDownIcon, 'bold'],
-  'chevron-forward': [CaretRightIcon, 'bold'],
-  'chevron-up': [CaretUpIcon, 'bold'],
-  folder: [FolderSimpleIcon, 'fill'],
-  'folder-open': [FolderOpenIcon, 'fill'],
-  check: [CheckIcon, 'bold'],
-  'checkmark-circle': [CheckCircleIcon, 'fill'],
-  circle: [CircleIcon, 'regular'],
-  'minus-circle': [MinusCircleIcon, 'fill'],
-  select: [ListChecksIcon, 'bold'],
-  'alert-circle-outline': [WarningCircleIcon, 'duotone'],
-  refresh: [ArrowClockwiseIcon, 'bold'],
-  'trash-outline': [TrashIcon, 'bold'],
-  'time-outline': [ClockIcon, 'bold'],
-  'hourglass-outline': [HourglassIcon, 'bold'],
-  'flash-outline': [LightningIcon, 'fill'],
-  'sad-outline': [SmileySadIcon, 'duotone'],
-  'wifi-outline': [WifiHighIcon, 'bold'],
-  'cloud-offline-outline': [CloudSlashIcon, 'duotone'],
-  'cloud-download-outline': [CloudArrowDownIcon, 'bold'],
-  'arrow-down-circle-outline': [ArrowCircleDownIcon, 'bold'],
-  'lock-outline': [LockSimpleIcon, 'bold'],
-  'lock-open-variant': [LockSimpleOpenIcon, 'bold'],
-  'fit-to-screen-outline': [CornersOutIcon, 'bold'],
-  'fit-to-screen': [CornersInIcon, 'bold'],
-  'picture-in-picture-bottom-right': [PictureInPictureIcon, 'bold'],
-  'closed-caption': [ClosedCaptioningIcon, 'fill'],
-  'closed-caption-outline': [ClosedCaptioningIcon, 'bold'],
-  'playlist-play': [PlaylistIcon, 'bold'],
-  'arrow-expand': [ArrowsOutSimpleIcon, 'bold'],
-  resize: [ResizeIcon, 'bold'],
-  info: [InfoIcon, 'bold'],
-  star: [StarIcon, 'fill'],
-  sparkle: [SparkleIcon, 'fill'],
-  calendar: [CalendarBlankIcon, 'bold'],
-  grid: [SquaresFourIcon, 'bold'],
-  github: [GithubLogoIcon, 'fill'],
-  discord: [DiscordLogoIcon, 'fill'],
-  telegram: [TelegramLogoIcon, 'fill'],
-  x: [XLogoIcon, 'fill'],
-  email: [EnvelopeIcon, 'bold'],
-  website: [GlobeIcon, 'bold'],
-  broom: [BroomIcon, 'bold'],
-  history: [ClockCounterClockwiseIcon, 'bold'],
-  database: [DatabaseIcon, 'bold'],
-  server: [HardDrivesIcon, 'bold'],
-  headphones: [HeadphonesIcon, 'bold'],
-  hd: [HighDefinitionIcon, 'bold'],
-  plugs: [PlugsIcon, 'bold'],
-  subtitles: [SubtitlesIcon, 'bold'],
-  external: [ArrowSquareOutIcon, 'bold'],
-} satisfies Record<string, [PhosphorIcon, IconWeight]>;
+  home: Home01Icon,
+  'home-outline': Home01Icon,
+  search: Search01Icon,
+  'search-outline': Search01Icon,
+  download: Download04Icon,
+  'download-outline': Download04Icon,
+  bookmarks: LibraryIcon,
+  'bookmarks-outline': LibraryIcon,
+  bookmark: BookmarkCheck01Icon,
+  'bookmark-outline': Bookmark01Icon,
+  settings: Settings02Icon,
+  'settings-outline': Settings02Icon,
+  'cog-outline': Settings02Icon,
+  play: PlayIcon,
+  pause: PauseIcon,
+  'play-circle': PlayCircleIcon,
+  'pause-circle-outline': PauseCircleIcon,
+  'skip-next': NextIcon,
+  'skip-forward': NextIcon,
+  'skip-previous': PreviousIcon,
+  rewind: RewindIcon,
+  'fast-forward': FastForwardIcon,
+  close: Cancel01Icon,
+  'close-circle': CancelCircleIcon,
+  'arrow-back': ArrowLeft02Icon,
+  'chevron-down': ArrowDown01Icon,
+  'chevron-forward': ArrowRight01Icon,
+  'chevron-up': ArrowUp01Icon,
+  folder: Folder01Icon,
+  'folder-open': FolderOpenIcon,
+  check: Tick02Icon,
+  'checkmark-circle': CheckmarkCircle02Icon,
+  circle: CircleIcon,
+  'minus-circle': MinusSignCircleIcon,
+  select: CheckListIcon,
+  'alert-circle-outline': AlertCircleIcon,
+  refresh: RotateCwIcon,
+  'trash-outline': Delete02Icon,
+  'time-outline': Clock01Icon,
+  'hourglass-outline': HourglassIcon,
+  'flash-outline': FlashIcon,
+  'sad-outline': Sad01Icon,
+  'wifi-outline': Wifi01Icon,
+  'cloud-offline-outline': CloudOffIcon,
+  'cloud-download-outline': CloudDownloadIcon,
+  'arrow-down-circle-outline': CircleArrowDown01Icon,
+  'lock-outline': LockIcon,
+  'lock-open-variant': LockOpenIcon,
+  'fit-to-screen-outline': MaximizeScreenIcon,
+  'fit-to-screen': MinimizeScreenIcon,
+  'picture-in-picture-bottom-right': PictureInPictureIcon,
+  'closed-caption': CaptionsIcon,
+  'closed-caption-outline': CaptionsIcon,
+  'playlist-play': Playlist01Icon,
+  'arrow-expand': ExpandIcon,
+  resize: Resize01Icon,
+  info: InformationCircleIcon,
+  star: StarIcon,
+  sparkle: SparklesIcon,
+  calendar: Calendar03Icon,
+  grid: GridViewIcon,
+  github: GithubIcon,
+  discord: DiscordIcon,
+  telegram: TelegramIcon,
+  x: NewTwitterIcon,
+  email: Mail01Icon,
+  website: Globe02Icon,
+  broom: CleanIcon,
+  history: HistoryIcon,
+  database: DatabaseIcon,
+  server: ServerStack01Icon,
+  headphones: HeadphonesIcon,
+  hd: HdIcon,
+  plugs: PlugIcon,
+  subtitles: SubtitleIcon,
+  external: LinkSquare01Icon,
+  'rewind-10': RotateCcwIcon,
+  'fast-forward-10': RotateCwIcon,
+};
 
-export type IconName = keyof typeof ICONS | 'rewind-10' | 'fast-forward-10';
+export type IconName = keyof typeof ICONS;
 
 export function Icon({
   name,
   size = 24,
   color = '#fff',
-  weight,
+  weight = 'regular',
 }: {
   name: IconName;
   size?: number;
   color?: ColorValue;
-  /** Override the default weight for this name */
-  weight?: IconWeight;
+  weight?: 'regular' | 'bold';
 }) {
-  // Phosphor has no numbered replay icons: draw the arrow with "10" inside
-  if (name === 'rewind-10' || name === 'fast-forward-10') {
-    const Arrow = name === 'rewind-10' ? ArrowCounterClockwiseIcon : ArrowClockwiseIcon;
-    return (
-      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-        <Arrow size={size} color={color as string} weight={weight ?? 'bold'} />
-        <Text
-          style={{
-            position: 'absolute',
-            color: color as string,
-            fontSize: size * 0.3,
-            fontWeight: '900',
-            fontVariant: ['tabular-nums'],
-            marginTop: size * 0.04,
-          }}>
-          10
-        </Text>
-      </View>
-    );
-  }
-  const [Component, defaultWeight] = ICONS[name];
-  return <Component size={size} color={color as string} weight={weight ?? defaultWeight} />;
+  const glyph = (
+    <HugeiconsIcon
+      icon={ICONS[name]}
+      size={size}
+      color={color as string}
+      strokeWidth={weight === 'bold' ? 2.3 : 1.8}
+    />
+  );
+  if (name !== 'rewind-10' && name !== 'fast-forward-10') return glyph;
+
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      {glyph}
+      <Text style={{ position: 'absolute', color, fontSize: size * 0.3, fontWeight: '900' }}>10</Text>
+    </View>
+  );
 }

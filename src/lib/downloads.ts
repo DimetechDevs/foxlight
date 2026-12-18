@@ -8,7 +8,8 @@ import { useSyncExternalStore } from 'react';
 
 import Vault, { httpStatusOf } from '../../modules/kitsune-vault';
 
-import { candidateProviders, fetchEpisodes, fetchWatch, WatchData } from './api';
+import { delay, DownloadLimit, DownloadStopped as Stopped } from './download-limit';
+import { candidateProviders, EpisodesData, fetchEpisodes, fetchWatch, httpError, WatchData } from './api';
 import {
   exactVariant,
   isMasterPlaylist,
@@ -51,6 +52,8 @@ export interface DownloadEntry {
   intro?: { start: number; end: number };
   outro?: { start: number; end: number };
   subtitles: { label: string; file: string }[];
+  /** File inventory for episodes received from another phone. */
+  transferredFiles?: string[];
 }
 
 interface Piece {
@@ -118,12 +121,12 @@ const STORE_KEY = 'kitsune:downloads';
 const MIN_FREE_BYTES = 600 * 1024 * 1024;
 
 let entries: Record<string, DownloadEntry> = {};
-let config: Config = { serverUrl: '', quality: 720, wifiOnly: false, connections: 6 };
+let config: Config = { serverUrl: '', quality: 720, wifiOnly: false, connections: 2 };
 let blocked: null | 'wifi' | 'offline' = null;
 type Run = { stop: 'pause' | 'delete' | null };
-/** Episodes downloading right now (at most MAX_PARALLEL), each with its own stop flag */
+/** A single episode owns the phone's connection budget. */
 const running = new Map<string, Run>();
-const MAX_PARALLEL = 2;
+const limit = new DownloadLimit();
 const listeners = new Set<() => void>();
 
 /** Runtime-only info about the running download (never persisted). */
@@ -136,8 +139,7 @@ export interface LiveDownload {
   eta: number | null;
   /** 0–1 including pieces still arriving; steadier than finished pieces / total */
   progress?: number;
-  /** The server asked us to slow down (HTTP 429); waiting before carrying on */
-  busy?: boolean;
+  retrySeconds?: number;
 }
 let live: Record<string, LiveDownload> = {};
 
@@ -211,6 +213,7 @@ const root = () => new Directory(Paths.document, 'downloads');
 const episodeDir = (id: string) => new Directory(Paths.document, 'downloads', id);
 const keyFile = (id: string) => new File(Paths.cache, 'vault', `${id}.key`);
 const secureKeyName = (id: string) => `kitsune_dl_${id}`;
+const importing = new Set<string>();
 
 const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16)));
@@ -242,6 +245,8 @@ export async function initDownloads() {
   try {
     const vault = new Directory(Paths.cache, 'vault');
     if (vault.exists) vault.delete();
+    const transfers = new Directory(Paths.document, 'transfer');
+    if (transfers.exists) transfers.delete();
   } catch {}
   emit();
 
@@ -273,10 +278,11 @@ async function verifyFinished() {
           else onDisk.add(item.name);
         }
       }
-      const missing = plan ? plan.pieces.filter((p) => !onDisk.has(p.file)).length : 1;
+      const files = e.transferredFiles ?? plan?.pieces.map((p) => p.file);
+      const missing = files ? files.filter((file) => !onDisk.has(file)).length : 1;
       // Re-read: the entry may have been deleted or changed while this was waiting its turn
       if (missing && entries[id]?.status === 'done') {
-        patch(id, { status: 'paused', done: plan ? plan.pieces.length - missing : 0, total: plan?.pieces.length ?? 0 });
+        patch(id, { status: 'paused', done: files ? files.length - missing : 0, total: files?.length ?? 0 });
       }
     } catch {}
     await new Promise((r) => setTimeout(r, 0));
@@ -304,6 +310,7 @@ export function enqueueDownload(input: {
   quality: number;
 }) {
   const id = downloadId(input.animeId, input.episode, input.audio);
+  if (importing.has(id)) return id;
   const existing = entries[id];
   if (existing && existing.status !== 'error') return id;
   entries = {
@@ -397,10 +404,18 @@ export function pauseAll() {
 
 /** Puts every paused download back in the queue, oldest first. */
 export function resumeAll() {
+  requeue('paused');
+}
+
+export function retryFailedDownloads() {
+  requeue('error');
+}
+
+function requeue(status: 'paused' | 'error') {
   const next = { ...entries };
   let changed = false;
   for (const e of Object.values(entries)) {
-    if (e.status !== 'paused') continue;
+    if (e.status !== status) continue;
     const run = running.get(e.id);
     if (run?.stop === 'pause') run.stop = null;
     next[e.id] = { ...e, status: run ? 'downloading' : 'queued', error: undefined };
@@ -497,10 +512,7 @@ async function pump() {
     if (!running.size) finishNotification();
     return;
   }
-  for (const next of waiting) {
-    if (running.size >= MAX_PARALLEL) break;
-    start(next.id);
-  }
+  if (!running.size) start(waiting[0].id);
 }
 
 function start(id: string) {
@@ -563,13 +575,13 @@ function updateNotification(force = false) {
   const speed = items.reduce((n, x) => n + x.l.speed, 0);
   const etas = items.map((x) => x.l.eta).filter((t): t is number => t != null);
   const preparing = items.every((x) => x.l.phase === 'preparing');
-  const busy = items.every((x) => x.l.busy);
+  const retrySeconds = items[0].l.retrySeconds;
   const first = items[0].e;
   const title = items.length === 1 ? `${first.animeTitle} · Episode ${first.episode}` : `Downloading ${items.length} episodes`;
-  const text = preparing
-    ? 'Preparing…'
-    : busy
-      ? `${pct}% · Server busy, resuming shortly`
+  const text = retrySeconds
+    ? `Server busy · retrying in ${retrySeconds}s`
+    : preparing
+      ? 'Preparing…'
       : [`${pct}%`, speed > 0 ? formatSpeed(speed) : null, etas.length ? formatEta(Math.max(...etas)) : null]
         .filter(Boolean)
         .join(' · ');
@@ -588,19 +600,37 @@ function finishNotification() {
   } catch {}
 }
 
-class Stopped extends Error {}
+async function preparePlan(id: string, dir: Directory, run: Run, previous?: Plan) {
+  const update = () => {
+    const retrySeconds = limit.waitSeconds;
+    if (live[id]?.retrySeconds !== retrySeconds) {
+      setLive(id, { id, phase: 'preparing', speed: 0, eta: null, retrySeconds });
+    }
+  };
+  update();
+  const timer = setInterval(update, 1000);
+  try {
+    return await withRetry(() => !!run.stop, () => buildPlan(id, dir, previous?.provider, previous?.quality), true);
+  } finally {
+    clearInterval(timer);
+  }
+}
 
 async function runDownload(id: string, run: { stop: 'pause' | 'delete' | null }) {
   if (Paths.availableDiskSpace < MIN_FREE_BYTES) throw new Error('Not enough free storage');
   patch(id, { status: 'downloading', error: undefined });
 
   const dir = episodeDir(id);
+  if (entries[id]?.transferredFiles) {
+    if (dir.exists) dir.delete();
+    patch(id, { transferredFiles: undefined, done: 0, total: 0, bytes: 0 });
+  }
   ensureDir(dir);
   const key = await ensureKey(id);
 
   let plan = readPlan(dir);
   if (!plan) {
-    plan = await buildPlan(id, dir);
+    plan = await preparePlan(id, dir, run);
     if (run.stop) throw new Stopped();
     writePlan(dir, plan);
   }
@@ -618,14 +648,16 @@ async function runDownload(id: string, run: { stop: 'pause' | 'delete' | null })
         refreshed = true;
         const t0 = Date.now();
         console.warn(`[download] ${id}: HTTP ${status}, asking the server for fresh links`);
-        const fresh = await buildPlan(id, dir, plan.provider, plan.quality);
-        if (fresh.pieces.length !== plan.pieces.length || fresh.provider !== plan.provider) {
+        const fresh = await preparePlan(id, dir, run, plan);
+        if (run.stop) throw new Stopped();
+        if (fresh.pieces.length !== plan.pieces.length || fresh.provider !== plan.provider || fresh.quality !== plan.quality) {
           wipePieces(dir); // different encode: start this episode over
+          patch(id, { bytes: 0, done: 0 });
         }
         console.warn(`[download] ${id}: fresh links after ${Date.now() - t0}ms`);
         plan = fresh;
         writePlan(dir, plan);
-        patch(id, { total: plan.pieces.length });
+        patch(id, { total: plan.pieces.length, quality: plan.quality, provider: plan.provider });
         continue;
       }
       throw e;
@@ -681,52 +713,17 @@ async function fetchPieces(
     const progress = Math.min(0.999, (done + arriving) / plan.pieces.length);
     const left = Math.max(0, plan.pieces.length * avgPiece - seen);
     const eta = speed > 0 && avgPiece > 0 ? left / speed : null;
-    const busy = Date.now() < cooldownUntil;
-    live = { ...live, [id]: { id, phase: 'downloading', speed, eta: busy ? null : eta, progress, busy } };
+    const retrySeconds = limit.waitSeconds;
+    live = { ...live, [id]: { id, phase: 'downloading', speed, eta: retrySeconds ? null : eta, progress, retrySeconds } };
     if (!pendingEmit) pendingEmit = setTimeout(() => emit(false, true), 250);
     updateNotification();
   };
   const ticker = setInterval(refresh, 1000);
 
-  // Servers that answer 429 (too many requests) get fewer parallel connections, then more again
-  // as pieces keep succeeding. Before, every connection backed off and retried in lockstep,
-  // which stalled the download for ~12s at a time.
-  let allowed = workers;
-  let streak = 0;
-  // While the server is limiting us, every connection waits out one shared cool-down that
-  // doubles each time (2s → 30s), instead of each giving up after a few quick retries
-  let cooldownUntil = 0;
-  let cooldownMs = 2000;
-  const throttle = () => {
-    const now = Date.now();
-    // Connections hitting the limit together share one cool-down
-    if (now < cooldownUntil) return cooldownUntil;
-    const next = Math.max(2, Math.ceil(allowed / 2));
-    console.warn(`[download] ${id}: server busy, waiting ${cooldownMs}ms with ${next} connections`);
-    allowed = next;
-    streak = 0;
-    cooldownUntil = now + cooldownMs;
-    cooldownMs = Math.min(30_000, cooldownMs * 2);
-    refresh();
-    return cooldownUntil;
-  };
-  const succeeded = () => {
-    cooldownMs = 2000;
-    if (allowed < workers && ++streak >= 12) {
-      allowed++;
-      streak = 0;
-    }
-  };
-
   // Workers never throw: they drain until done, stopped or failed, so that when this function
   // returns no native download is still writing in the background
-  const worker = async (slot: number) => {
+  const worker = async () => {
     while (queue.length && !failure && !run.stop) {
-      // Connections above the current allowance wait their turn
-      if (slot >= allowed || Date.now() < cooldownUntil) {
-        await new Promise((r) => setTimeout(r, 500));
-        continue;
-      }
       const piece = queue.shift()!;
       const dest = new File(dir, piece.file);
       ensureDir(dest.parentDirectory);
@@ -734,7 +731,7 @@ async function fetchPieces(
         // Await first, then add: `bytes += await …` reads `bytes` before the await,
         // so parallel workers would overwrite each other's totals
         const fetchPiece = (useDirect: boolean) =>
-          withRetry(throttle, () =>
+          withRetry(() => !!run.stop || !!failure, () =>
             Vault.downloadSegment({
               url: useDirect ? piece.direct!.url : piece.url,
               headers: useDirect ? piece.direct!.headers : undefined,
@@ -756,7 +753,7 @@ async function fetchPieces(
           } catch (e) {
             // A 429 means "slow down", not "you're blocked": the proxy would get the same answer
             const refused = httpStatusOf(e);
-            if (refused === null || refused === 429) throw e;
+            if (refused === null || refused === 429 || refused === 503) throw e;
             // The CDN refused us (e.g. signed links tied to the server's IP): proxy from now on
             console.warn(`[download] ${id}: CDN refused (${httpStatusOf(e)}), switching to the proxy`);
             plan.direct = false;
@@ -770,7 +767,6 @@ async function fetchPieces(
         done++;
         if (Date.now() - started > 20000) console.warn(`[download] ${id}: ${piece.file} took ${Date.now() - started}ms`);
         // Progress is cheap to show but not worth persisting on every segment
-        succeeded();
         patchProgress(id, { done, bytes });
         if (done % 10 === 0) persist();
         refresh();
@@ -779,14 +775,14 @@ async function fetchPieces(
           failure = new Error('Storage almost full. Free up space, then resume.');
         }
       } catch (e) {
-        failure = e;
+        failure ??= e;
       }
     }
   };
 
   // Read per run, so a changed setting applies from the next episode (or resume)
   try {
-    await Promise.all(Array.from({ length: workers }, (_, slot) => worker(slot)));
+    await Promise.all(Array.from({ length: workers }, worker));
   } finally {
     clearInterval(ticker);
   }
@@ -799,32 +795,29 @@ function missingPieces(dir: Directory, plan: Plan) {
   return plan.pieces.filter((p) => !new File(dir, p.file).exists).length;
 }
 
-/**
- * Retries network errors and 5xx a few times. A 429 (too many requests) is waited out instead:
- * onThrottle returns when the shared cool-down ends, for up to about two minutes in all.
- */
-async function withRetry<T>(onThrottle: () => number, fn: () => Promise<T>): Promise<T> {
+async function withRetry<T>(stopped: () => boolean, fn: () => Promise<T>, preparing = false): Promise<T> {
   const delays = [2000, 5000, 10000];
   let attempt = 0;
-  let throttled = 0;
   for (;;) {
     try {
-      return await fn();
-    } catch (e) {
-      const status = httpStatusOf(e);
-      if (status === 429 && throttled < 10) {
-        throttled++;
-        // A little spread, so the connections don't all hit the limit again at the same moment
-        const wait = Math.max(0, onThrottle() - Date.now()) + Math.random() * 1000;
-        await new Promise((r) => setTimeout(r, wait));
+      const maximum = Math.max(1, Math.min(12, config.connections));
+      return await limit.request(maximum, stopped, fn);
+    } catch (error) {
+      if (error instanceof Stopped || stopped()) throw new Stopped();
+      const status = httpStatusOf(error);
+      if (status === 429 || status === 503) {
+        limit.slowDown(error);
         continue;
       }
-      // HTTP errors other than 5xx won't fix themselves by retrying
-      const retryable = status === null || status >= 500;
-      if (!retryable || attempt >= delays.length) throw e;
-      console.warn(`[download] retry ${attempt + 1} in ${delays[attempt]}ms after ${status ?? (e as Error)?.message}`);
-      await new Promise((r) => setTimeout(r, delays[attempt]));
-      attempt++;
+      if (status !== null && status < 500) throw error;
+      // Unsupported formats, missing episodes and local storage failures need user action.
+      if (preparing && status === null && !(error instanceof TypeError)) throw error;
+      if (attempt >= delays.length) throw error;
+      const until = Date.now() + delays[attempt++] + Math.random() * 500;
+      while (Date.now() < until) {
+        if (stopped()) throw new Stopped();
+        await delay(Math.min(400, until - Date.now()));
+      }
     }
   }
 }
@@ -855,7 +848,7 @@ function wipePieces(dir: Directory) {
 
 async function fetchText(url: string) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Playlist request failed (${res.status})`);
+  if (!res.ok) throw httpError(res);
   return res.text();
 }
 
@@ -868,17 +861,32 @@ async function fetchHex(url: string, dir: Directory) {
   return hex;
 }
 
+// Keep late provider responses available for the rest of a batch.
+let listing: { base: string; animeId: number; expires: number; data: EpisodesData } | undefined;
+
+async function downloadRow(base: string, entry: DownloadEntry) {
+  const { animeId, episode, audio } = entry;
+  if (listing?.base === base && listing.animeId === animeId && listing.expires > Date.now()) {
+    const row = listing.data.episodes.find(e => e.number === episode);
+    if (row && Object.keys(row[audio]).length) return row;
+  }
+  const item: NonNullable<typeof listing> = { base, animeId, expires: Date.now() + 600_000, data: { episodes: [], providers: [] } };
+  item.data = await fetchEpisodes(base, animeId, data => { item.data = data; });
+  listing = item;
+  return item.data.episodes.find(e => e.number === episode);
+}
+
 async function buildPlan(id: string, dir: Directory, preferred?: string, fixedQuality?: number): Promise<Plan> {
   const entry = entries[id];
   if (!entry) throw new Stopped();
   const base = config.serverUrl;
 
-  const { episodes } = await fetchEpisodes(base, entry.animeId);
-  const row = episodes.find((e) => e.number === entry.episode);
+  const row = await downloadRow(base, entry);
   if (!row) throw new Error('Episode is no longer listed');
   const providers = candidateProviders(row, entry.audio, preferred ?? entry.provider);
   if (!providers.length) throw new Error(`No ${entry.audio} source for this episode`);
 
+  const streams = new Map<string, WatchData>();
   const quality = fixedQuality ?? entry.quality ?? config.quality;
   let lastError: unknown = new Error('No downloadable server found');
   // First every server for exactly the chosen quality, then the nearest lower one as a fallback.
@@ -886,12 +894,16 @@ async function buildPlan(id: string, dir: Directory, preferred?: string, fixedQu
   for (const exact of [true, false]) {
     for (const provider of providers) {
       try {
-        const watch = await fetchWatch(base, provider, row[entry.audio][provider]);
+        if (running.get(id)?.stop || !entries[id]) throw new Stopped();
+        const watch = streams.get(provider) ?? await fetchWatch(base, provider, row[entry.audio][provider]);
+        streams.set(provider, watch);
         if (!watch.isHls) throw new Error('Not an HLS stream');
         const plan = await planFromWatch(id, dir, watch, quality, exact);
         await saveExtras(id, dir, watch);
         return plan;
       } catch (e) {
+        const status = httpStatusOf(e);
+        if (e instanceof Stopped || status === 429 || status === 503) throw e;
         lastError = e;
       }
     }
@@ -1008,7 +1020,9 @@ async function planFromWatch(
         rangeLength: sample.range?.length,
       });
       direct = looksLikeMedia(await probe.bytes());
-    } catch {
+    } catch (error) {
+      const status = httpStatusOf(error);
+      if (status === 429 || status === 503) throw error;
       direct = false;
     } finally {
       if (probe.exists) probe.delete();
@@ -1079,4 +1093,157 @@ async function saveExtras(id: string, dir: Directory, watch: WatchData) {
     } catch {}
   }
   patch(id, { subtitles, intro: watch.intro, outro: watch.outro, coverFile });
+}
+
+const TRANSFER_MEDIA = /^(?:master\.m3u8|video\.m3u8|audio\.m3u8|[av]\/(?:init\.mp4|\d+\.(?:ts|m4s))|subs\/\d+\.txt)$/;
+
+interface TransferEpisode {
+  entry: DownloadEntry;
+  key: string;
+  files: string[];
+}
+
+function checkTransfer(signal: AbortSignal) {
+  if (signal.aborted) throw new Error('Transfer cancelled.');
+}
+
+export async function offerDownloadedSeries(animeId: number, signal: AbortSignal, hotspot: boolean) {
+  const completed = Object.values(entries).filter((e) => e.animeId === animeId && e.status === 'done');
+  if (!completed.length) throw new Error('No completed episodes to send.');
+  const episodes: TransferEpisode[] = [];
+  for (const entry of completed) {
+    checkTransfer(signal);
+    const dir = episodeDir(entry.id);
+    const key = await SecureStore.getItemAsync(secureKeyName(entry.id));
+    const pieces = entry.transferredFiles ?? readPlan(dir)?.pieces.map((p) => p.file);
+    if (!key || !pieces) throw new Error(`Episode ${entry.episode} is missing download data.`);
+    const files = [...new Set([
+      'master.m3u8',
+      'video.m3u8',
+      ...(new File(dir, 'audio.m3u8').exists ? ['audio.m3u8'] : []),
+      ...pieces,
+      ...entry.subtitles.map((sub) => sub.file),
+    ])];
+    if (files.some((file) => !TRANSFER_MEDIA.test(file) || !new File(dir, file).exists))
+      throw new Error(`Episode ${entry.episode} is incomplete.`);
+    episodes.push({ entry: { ...entry, coverFile: undefined, transferredFiles: undefined }, key, files });
+  }
+  checkTransfer(signal);
+  return Vault.offerSeriesTransfer(JSON.stringify(episodes), episodes.flatMap(({ entry, files }) => files.map((file) => `${entry.id}/${file}`)), hotspot);
+}
+
+function validatePlaylist(file: File, files: Set<string>, keyUri: string) {
+  if ((file.size ?? 0) > 8 * 1024 * 1024) throw new Error('Invalid episode playlist.');
+  const lines = file.textSync().trim().split(/\r?\n/);
+  if (lines[0] !== '#EXTM3U') throw new Error('Invalid episode playlist.');
+  const master = file.name === 'master.m3u8';
+  const track = file.name === 'audio.m3u8' ? 'a' : 'v';
+  const expected = master ? /^(video|audio)\.m3u8$/ : new RegExp(`^${track}/\\d+\\.(ts|m4s)$`);
+  let keyCount = 0;
+  let segmentCount = 0;
+  const rewritten = lines.map((line) => {
+    if (expected.test(line) && files.has(line)) {
+      segmentCount++;
+      return line;
+    }
+    if (line === '#EXTM3U' || /^#EXT-X-VERSION:\d+$/.test(line)) return line;
+    if (master) {
+      if (/^#EXT-X-STREAM-INF:BANDWIDTH=\d+(?:,CODECS="[a-z0-9., -]+")?(?:,AUDIO="aud")?$/i.test(line)) return line;
+      if (line === '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"' && files.has('audio.m3u8')) return line;
+    } else {
+      if (/^#(?:EXT-X-(?:TARGETDURATION:\d+|MEDIA-SEQUENCE:\d+|PLAYLIST-TYPE:VOD|DISCONTINUITY|ENDLIST)|EXTINF:\d+(?:\.\d+)?,)$/.test(line)) return line;
+      if (line === `#EXT-X-MAP:URI="${track}/init.mp4"` && files.has(`${track}/init.mp4`)) return line;
+      if (/^#EXT-X-KEY:METHOD=AES-128,URI="[^"]+"$/.test(line) && keyCount++ === 0)
+        return `#EXT-X-KEY:METHOD=AES-128,URI="${keyUri}"`;
+    }
+    throw new Error('The series contains an unsupported playlist.');
+  });
+  if (!segmentCount || (!master && keyCount !== 1)) throw new Error('The series contains an incomplete playlist.');
+  file.write(rewritten.join('\n') + '\n');
+}
+
+export async function receiveDownloadedSeries(code: string, signal: AbortSignal) {
+  const transferId = Crypto.randomUUID();
+  const staging = new Directory(Paths.document, 'transfer', transferId);
+  const reserved: string[] = [];
+  const imported: DownloadEntry[] = [];
+  const moved: string[] = [];
+  const savedKeys: string[] = [];
+  try {
+    const raw: unknown = JSON.parse(await Vault.receiveSeries(code.trim(), transferId));
+    checkTransfer(signal);
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > 5_000) throw new Error('Invalid series data.');
+    const episodes = raw as TransferEpisode[];
+    const ids = new Set<string>();
+    const animeId = episodes[0]?.entry?.animeId;
+    const pending: TransferEpisode[] = [];
+    for (const { entry, key, files } of episodes) {
+      if (!entry || !Number.isSafeInteger(entry.animeId) || entry.animeId < 1 || entry.animeId !== animeId ||
+          !Number.isFinite(entry.episode) || entry.episode <= 0 || !['sub', 'dub'].includes(entry.audio) ||
+          entry.id !== downloadId(entry.animeId, entry.episode, entry.audio) || ids.has(entry.id) ||
+          typeof entry.animeTitle !== 'string' || typeof entry.episodeTitle !== 'string' ||
+          typeof key !== 'string' || !/^[a-f0-9]{32}$/i.test(key) || !Array.isArray(files) ||
+          files.some((file) => typeof file !== 'string' || !TRANSFER_MEDIA.test(file)) ||
+          !Array.isArray(entry.subtitles) || entry.subtitles.some((sub) =>
+            !sub || typeof sub.label !== 'string' || !/^subs\/\d+\.txt$/.test(sub.file) || !files.includes(sub.file))) {
+        throw new Error('Invalid episode metadata.');
+      }
+      ids.add(entry.id);
+      if (entries[entry.id] || importing.has(entry.id) || running.has(entry.id)) continue;
+      const folder = new Directory(staging, entry.id);
+      const paths = new Set(files);
+      if (!paths.has('master.m3u8') || !paths.has('video.m3u8') ||
+          files.some((file) => !new File(folder, file).exists)) throw new Error('The transfer is missing episode files.');
+      for (const playlist of ['master.m3u8', 'video.m3u8', 'audio.m3u8']) {
+        if (paths.has(playlist)) validatePlaylist(new File(folder, playlist), paths, keyFile(entry.id).uri);
+      }
+      pending.push({ entry, key, files });
+    }
+
+    ensureDir(root());
+    for (const { entry, key, files } of pending) {
+      checkTransfer(signal);
+      const id = entry.id;
+      importing.add(id);
+      reserved.push(id);
+      const source = new Directory(staging, id);
+      const target = episodeDir(id);
+      if (target.exists) throw new Error('An unfinished copy already occupies this download.');
+      await source.move(target);
+      moved.push(id);
+      await SecureStore.setItemAsync(secureKeyName(id), key);
+      savedKeys.push(id);
+      imported.push({
+        id, animeId: entry.animeId, animeTitle: entry.animeTitle, episode: entry.episode,
+        episodeTitle: entry.episodeTitle, audio: entry.audio, cover: imageUrl(entry.cover) ?? '',
+        episodeImage: imageUrl(entry.episodeImage), quality: Number.isFinite(entry.quality) ? entry.quality : undefined,
+        status: 'done', done: files.length, total: files.length, bytes: target.size ?? 0,
+        createdAt: Date.now(), completedAt: Date.now(), subtitles: entry.subtitles,
+        intro: safeTiming(entry.intro), outro: safeTiming(entry.outro), transferredFiles: files,
+      });
+    }
+    checkTransfer(signal);
+    entries = { ...entries, ...Object.fromEntries(imported.map((entry) => [entry.id, entry])) };
+    emit();
+    return { imported: imported.length, skipped: episodes.length - imported.length };
+  } catch (error) {
+    for (const id of moved) {
+      try { episodeDir(id).delete(); } catch {}
+    }
+    await Promise.all(savedKeys.map((id) => SecureStore.deleteItemAsync(secureKeyName(id)).catch(() => {})));
+    throw error;
+  } finally {
+    for (const id of reserved) importing.delete(id);
+    try { if (staging.exists) staging.delete(); } catch {}
+  }
+}
+
+function imageUrl(value: string | undefined) {
+  return typeof value === 'string' && /^https?:\/\//i.test(value) ? value : undefined;
+}
+
+function safeTiming(value: DownloadEntry['intro']) {
+  return value && Number.isFinite(value.start) && Number.isFinite(value.end) && value.start >= 0 && value.end >= value.start
+    ? { start: value.start, end: value.end }
+    : undefined;
 }

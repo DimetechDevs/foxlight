@@ -107,7 +107,7 @@ async function getJson<T>(base: string, path: string, timeoutMs = 60_000): Promi
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${base}${path}`, { signal: controller.signal });
-    if (!res.ok) throw new Error(`Server returned ${res.status}`);
+    if (!res.ok) throw httpError(res);
     return (await res.json()) as T;
   } catch (e: any) {
     if (e?.name === 'AbortError') throw new Error('Request timed out. Is the server running?');
@@ -115,6 +115,13 @@ async function getJson<T>(base: string, path: string, timeoutMs = 60_000): Promi
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function httpError(response: Response) {
+  return Object.assign(new Error(`Server returned ${response.status}`), {
+    code: `ERR_HTTP_${response.status}`,
+    retryAfter: response.headers.get('Retry-After'),
+  });
 }
 
 export function proxyUrl(base: string, url: string, referer?: string, headers?: Record<string, string>, playlistKey?: string) {

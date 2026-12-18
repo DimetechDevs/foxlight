@@ -2,6 +2,7 @@ package expo.modules.kitsunevault
 
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
@@ -27,8 +28,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 
-class HttpStatusException(status: Int) :
-  CodedException("ERR_HTTP_$status", "Server returned HTTP $status", null)
+class HttpStatusException(status: Int, retryAfter: String?) :
+  CodedException("ERR_HTTP_$status", "Server returned HTTP $status" +
+    (retryAfter?.let { " (Retry-After: $it)" } ?: ""), null)
 
 class VaultIOException(message: String, cause: Throwable?) :
   CodedException("ERR_VAULT_IO", message, cause)
@@ -54,6 +56,7 @@ class KitsuneVaultModule : Module() {
     }, "foxlight-download").apply { isDaemon = true }
   }
   private val downloadScope = CoroutineScope(downloadPool.asCoroutineDispatcher() + SupervisorJob())
+  private val seriesTransfer = SeriesTransfer()
 
   // Bytes received so far by segments still downloading, per tag (one tag per episode), so
   // progress can move while large segments are in flight instead of jumping when they finish
@@ -88,11 +91,27 @@ class KitsuneVaultModule : Module() {
       appContext.reactContext?.applicationContext?.registerComponentCallbacks(memoryCallbacks)
     }
     OnDestroy {
+      seriesTransfer.cancel()
       appContext.reactContext?.applicationContext?.unregisterComponentCallbacks(memoryCallbacks)
       downloadScope.cancel()
       downloadPool.shutdownNow()
       if (instance === this@KitsuneVaultModule) instance = null
     }
+
+    AsyncFunction("offerSeriesTransfer") { manifest: String, files: List<String>, hotspot: Boolean ->
+      seriesTransfer.listen(context, manifest, files, File(context.filesDir, "downloads"), hotspot)
+    }.runOnQueue(downloadScope)
+
+    AsyncFunction("receiveSeries") { code: String, id: String ->
+      require(Regex("[a-f0-9-]{36}").matches(id)) { "Invalid transfer ID." }
+      seriesTransfer.receive(context, code, File(context.filesDir, "transfer/$id"))
+    }.runOnQueue(downloadScope)
+
+    Function("seriesTransferProgress") { seriesTransfer.progress() }
+    Function("cancelSeriesTransfer") { seriesTransfer.cancel() }
+    AsyncFunction("openSeriesWifiSettings") {
+      context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.runOnQueue(Queues.MAIN)
 
     // Images live in GPU memory as hardware bitmaps, which are only freed once the Java object
     // behind them is collected; this app's Java heap is small, so that rarely happens on its own
@@ -190,7 +209,7 @@ class KitsuneVaultModule : Module() {
 
     try {
       val status = connection.responseCode
-      if (status !in 200..299) throw HttpStatusException(status)
+      if (status !in 200..299) throw HttpStatusException(status, connection.getHeaderField("Retry-After"))
 
       // Source stream is itself AES-128 encrypted: decrypt on the fly before re-encrypting with our key
       val decrypt =

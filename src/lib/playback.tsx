@@ -17,12 +17,12 @@ import {
   removeWatchedLater,
   useDownloads,
 } from './downloads';
-import { getProgress, saveProgress } from './library';
+import { getProgress, saveProgress, useLibrary } from './library';
 import { QualityOption, useQualities } from './qualities';
 import { AudioPref, useSettings } from './settings';
 import { Cue, cueAt, parseSubtitles, pickDefaultSubtitle } from './subtitles';
 
-// One video player for the whole app. The engine below owns the episode logic (server
+// One visible player and one paused standby. The engine owns the episode logic (server
 // fallback, offline playback, progress, skips, subtitles, up-next); screens are just views:
 // the full-screen player, the floating mini player, and Android picture-in-picture.
 
@@ -60,7 +60,7 @@ export interface PlaybackState {
   /** The same episode exists in the other language (sub ⇄ dub) */
   canSwitchAudio: boolean;
 
-  nav: { number: number; title: string }[];
+  nav: { number: number; title: string; image?: string }[];
   navIndex: number;
 
   subtitles: Subtitle[];
@@ -141,6 +141,8 @@ export const getPlayback = () => state;
 // ---------- actions (forwarded to the mounted engine) ----------
 
 interface EngineActions {
+  takeNext(session: Session): Preload | null;
+  requestQualities(): void;
   selectServer(provider: string): void;
   selectDownloaded(): void;
   retry(): void;
@@ -150,18 +152,45 @@ interface EngineActions {
 }
 let engine: EngineActions | null = null;
 
+interface Preload {
+  session: Session;
+  base: string;
+  episodeId: string;
+  player: VideoPlayer;
+  loaded: boolean;
+  ready: Promise<WatchData | null>;
+}
+
+let incoming: Preload | null = null;
+
+function changeEpisode(session: Session) {
+  const current = state.player;
+  incoming = engine?.takeNext(session) ?? null;
+  if (current) {
+    current.pause();
+    if (incoming) current.showNowPlayingNotification = false;
+    current.replaceAsync(null).catch(() => {});
+  }
+  set({ ...resetEpisode, session, player: incoming?.player ?? current });
+}
+
 export const playback = {
   open(session: Session) {
     const s = state.session;
     if (s && s.id === session.id && s.ep === session.ep && s.audio === session.audio) return;
-    set({ ...resetEpisode, session });
+    const sameSeries = s?.id === session.id && s.audio === session.audio;
+    const previous = sameSeries ? state.watch?.provider ?? s.preferred : undefined;
+    changeEpisode({ ...session, preferred: previous && previous !== 'downloaded' ? previous : session.preferred });
   },
   goTo(ep: number, audio?: AudioPref) {
     const s = state.session;
     if (!s) return;
-    set({ ...resetEpisode, session: { ...s, ep, audio: audio ?? s.audio, preferred: state.watch?.provider } });
+    const language = audio ?? s.audio;
+    if (ep === s.ep && language === s.audio) return;
+    playback.open({ id: s.id, ep, audio: language });
   },
   close() {
+    incoming = null;
     const p = state.player;
     try {
       p?.pause();
@@ -208,6 +237,7 @@ export const playback = {
     if (n) playback.goTo(n.number);
   },
   selectServer: (p: string) => engine?.selectServer(p),
+  requestQualities: () => engine?.requestQualities(),
   selectDownloaded: () => engine?.selectDownloaded(),
   retry: () => engine?.retry(),
   setSubtitle: (i: number) => engine?.setSubtitle(i),
@@ -221,7 +251,8 @@ const resetEpisode: Partial<PlaybackState> = {
   time: 0,
   duration: 0,
   buffered: 0,
-  loadingText: 'Loading…',
+  isPlaying: false,
+  loadingText: 'Loading episode…',
   fatal: null,
   failed: [],
   subtitles: [],
@@ -229,42 +260,54 @@ const resetEpisode: Partial<PlaybackState> = {
   caption: '',
   upNext: null,
   qualities: [],
-  qualitiesLoading: true,
+  qualitiesLoading: false,
 };
 
 // ---------- host: owns the player, mounts one engine per episode ----------
 
 export function PlaybackHost() {
-  const player = useVideoPlayer(null, (p) => {
-    p.timeUpdateEventInterval = 0.25;
-    p.staysActiveInBackground = true; // keeps playing in picture-in-picture / with the screen off
-    p.showNowPlayingNotification = true; // media controls in the notification shade & lock screen
-    // ExoPlayer's automatic buffer can grow past 100 MB at 1080p; ~30 s ahead is plenty to ride
-    // out a slow connection, and downloaded episodes read from disk anyway
-    p.bufferOptions = {
-      preferredForwardBufferDuration: 30,
-      minBufferForPlayback: 2,
-      maxBufferBytes: 48 * 1024 * 1024,
-    };
-  });
+  const first = useVideoPlayer(null);
+  const second = useVideoPlayer(null);
+  const player = usePlayback((s) => s.player) ?? first;
+  const standby = player === first ? second : first;
 
   useEffect(() => {
-    set({ player });
-    return () => set({ player: null });
-  }, [player]);
+    set({ player: first });
+    return () => {
+      incoming = null;
+      set({ player: null });
+    };
+  }, [first]);
 
   const session = usePlayback((s) => s.session);
   if (!session) return null;
-  return <PlaybackEngine key={`${session.id}:${session.ep}:${session.audio}`} player={player} session={session} />;
+  return <PlaybackEngine key={`${session.id}:${session.ep}:${session.audio}`} player={player} standby={standby} session={session} />;
 }
 
 const UP_NEXT_SECONDS = 8;
 
-function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Session }) {
+function PlaybackEngine({ player, standby, session }: { player: VideoPlayer; standby: VideoPlayer; session: Session }) {
   // expo-video is driven imperatively (player.currentTime = x), which the React Compiler
   // treats as illegal mutation, so the engine opts out.
   'use no memo';
-  const { id, ep, audio, preferred } = session;
+  const { id, ep, audio } = session;
+  const history = useLibrary(s => s.history[id]);
+  const preferred = session.preferred && session.preferred !== 'downloaded'
+    ? session.preferred
+    : history?.audio === audio ? history.provider : undefined;
+  const next = useRef<Preload | null>(null);
+  const prepared = useRef(incoming);
+  const bufferedWatch = useRef<WatchData | null>(null);
+  useEffect(() => {
+    incoming = null;
+    player.timeUpdateEventInterval = 0.25;
+    player.staysActiveInBackground = true;
+    player.showNowPlayingNotification = true;
+    player.bufferOptions = { preferredForwardBufferDuration: 30, minBufferForPlayback: 2, maxBufferBytes: 48 * 1024 * 1024 };
+    standby.timeUpdateEventInterval = 0;
+    standby.staysActiveInBackground = false;
+    standby.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 2, maxBufferBytes: 12 * 1024 * 1024 };
+  }, [player, standby]);
   const { settings, update } = useSettings();
   const base = settings.serverUrl;
   const info = useInfo(id);
@@ -281,12 +324,12 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
     if (eps.data) {
       return eps.data.episodes
         .filter((e) => Object.keys(e[audio]).length > 0)
-        .map((e) => ({ number: e.number, title: e.title }));
+        .map((e) => ({ number: e.number, title: e.title, image: e.image }));
     }
     return Object.values(allDownloads)
       .filter((d) => d.animeId === id && d.audio === audio && d.status === 'done')
       .sort((a, b) => a.episode - b.episode)
-      .map((d) => ({ number: d.episode, title: d.episodeTitle }));
+      .map((d) => ({ number: d.episode, title: d.episodeTitle, image: d.episodeImage }));
   }, [eps.data, allDownloads, id, audio]);
   const navIndex = nav.findIndex((e) => e.number === ep);
   const animeTitle = info.data ? titleOf(info.data.title) : (download?.animeTitle ?? '');
@@ -299,7 +342,8 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   }, [nav, navIndex, animeTitle, cover, episodeTitle, isDownloaded, canSwitchAudio]);
 
   // ---- Qualities across all servers ----
-  const probe = useQualities(base, id, row, audio, info.data?.duration ?? null);
+  const [showQualities, setShowQualities] = useState(false);
+  const probe = useQualities(base, id, row, audio, info.data?.duration ?? null, showQualities);
   useEffect(() => {
     set({ qualities: probe.data?.options ?? [], qualitiesLoading: probe.isLoading });
   }, [probe.data, probe.isLoading]);
@@ -316,6 +360,8 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   const [watch, setWatch] = useState<WatchData | null>(null);
   const [resolving, setResolving] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
+  const request = useRef(0);
+  useEffect(() => () => { request.current++; }, []);
   const markFailed = (p: string) => {
     failed.current.add(p);
     set({ failed: [...failed.current] });
@@ -324,24 +370,35 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   const resolve = useCallback(
     async (startWith?: string) => {
       if (!row) return;
+      const token = ++request.current;
       setResolving(true);
       setFatal(null);
+      const preload = prepared.current;
+      prepared.current = null;
       const order = startWith ? [startWith, ...candidates.filter((p) => p !== startWith)] : candidates;
       for (const p of order) {
         if (p !== startWith && failed.current.has(p)) continue;
         try {
-          const data = await fetchWatch(base, p, row[audio][p]);
+          const episodeId = row[audio][p];
+          const matches = preload && preload.base === base && preload.episodeId === episodeId && preload.session.preferred === p;
+          const cached = matches ? await preload.ready : null;
+          if (token !== request.current) return;
+          const ready = cached && player.status !== 'error' ? cached : null;
+          const data = ready ?? await fetchWatch(base, p, episodeId);
+          if (token !== request.current) return;
+          bufferedWatch.current = preload?.loaded ? ready : null;
           setWatch(data);
           setResolving(false);
           return;
         } catch {
+          if (token !== request.current) return;
           markFailed(p);
         }
       }
       setResolving(false);
       setFatal('No server could play this episode right now.');
     },
-    [row, audio, candidates, base],
+    [row, audio, candidates, base, player],
   );
 
   // Downloaded episodes play from local storage first; on failure fall back to streaming
@@ -349,13 +406,16 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   useEffect(() => {
     if (watch || resolving || fatal) return;
     if (useOffline) {
+      const token = ++request.current;
       setResolving(true);
       prepareOfflinePlayback(dlId)
         .then((data) => {
+          if (token !== request.current) return;
           if (data) setWatch(data);
           else markFailed('downloaded');
         })
-        .finally(() => setResolving(false));
+        .catch(() => { if (token === request.current) markFailed('downloaded'); })
+        .finally(() => { if (token === request.current) setResolving(false); });
     } else if (row) resolve();
     else if (isDownloaded && eps.isError) setFatal('This download could not be played, and the server is unreachable.');
     else if (!isDownloaded && eps.isError) setFatal((eps.error as Error).message);
@@ -379,18 +439,28 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
     if (!resumeAt.current) {
       resumeAt.current = saved && saved.duration > 0 && saved.position < saved.duration - 30 ? saved.position : 0;
     }
-    player
-      .replaceAsync({
-        uri: watch.streamUrl,
-        contentType: watch.isHls ? 'hls' : 'progressive',
-        metadata: metadata.current,
-      })
+    const preloaded = watch === bufferedWatch.current;
+    const load = preloaded ? Promise.resolve() : player.replaceAsync({
+      uri: watch.streamUrl,
+      contentType: watch.isHls ? 'hls' : 'progressive',
+      metadata: metadata.current,
+    });
+    load
       .then(() => {
         if (cancelled) return;
+        if (preloaded && player.duration > 0) {
+          setDuration(player.duration);
+          if (resumeAt.current > 0) player.currentTime = resumeAt.current;
+          resumeAt.current = 0;
+        }
         player.playbackRate = getPlayback().rate;
         player.play();
       })
-      .catch(() => {});
+      .catch(() => {
+        if (cancelled) return;
+        markFailed(watch.provider);
+        setWatch(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -425,6 +495,44 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   const upNextCancelled = useRef(false);
   const [upNext, setUpNext] = useState<number | null>(null);
   const hasNext = navIndex >= 0 && navIndex < nav.length - 1;
+
+  // Resolve only the next episode on the working server, after startup has settled.
+  const nextNumber = hasNext ? nav[navIndex + 1].number : undefined;
+  const nextRow = nextNumber === undefined ? undefined : eps.data?.episodes.find(e => e.number === nextNumber);
+  const streaming = watch && watch.provider !== 'downloaded';
+  const provider = streaming && nextRow ? candidateProviders(nextRow, audio, watch.provider)[0] : undefined;
+  const nextId = provider && nextRow?.[audio][provider];
+  const nextDownloaded = nextNumber !== undefined && allDownloads[downloadId(id, nextNumber, audio)]?.status === 'done';
+  const started = time >= 3;
+  const nextTitle = nextRow?.title;
+  useEffect(() => {
+    if (!started || !provider || !nextId || nextNumber === undefined || nextDownloaded) return;
+    const entry: Preload = {
+      session: { id, ep: nextNumber, audio, preferred: provider },
+      base,
+      episodeId: nextId,
+      player: standby,
+      loaded: false,
+      ready: fetchWatch(base, provider, nextId).then(async data => {
+        // If Next was tapped during lookup, the foreground engine loads this URL itself.
+        if (next.current !== entry) return data;
+        standby.maxResolution = player.maxResolution;
+        await standby.replaceAsync({
+          uri: data.streamUrl,
+          contentType: data.isHls ? 'hls' : 'progressive',
+          metadata: { title: `Episode ${nextNumber} · ${nextTitle || animeTitle}`, artist: animeTitle, artwork: cover },
+        });
+        entry.loaded = true;
+        return data;
+      }).catch(() => null),
+    };
+    next.current = entry;
+    return () => {
+      if (next.current !== entry) return;
+      next.current = null;
+      standby.replaceAsync(null).catch(() => {});
+    };
+  }, [started, provider, nextId, nextNumber, nextDownloaded, id, audio, base, standby, player, nextTitle, animeTitle, cover]);
 
   // Smart downloads: a downloaded episode watched to the end makes room for the next one
   const smartHandled = useRef<string | null>(null);
@@ -540,7 +648,7 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
     : !watch && !eps.data && !isDownloaded
       ? 'Loading episodes…'
       : resolving || !watch
-        ? 'Finding a working server…'
+        ? 'Loading episode…'
         : status === 'loading'
           ? 'Buffering…'
           : null;
@@ -567,6 +675,16 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     engine = {
+      requestQualities: () => setShowQualities(true),
+      takeNext(target) {
+        const entry = next.current;
+        if (!entry || entry.session.id !== target.id || entry.session.audio !== target.audio ||
+            entry.session.ep !== target.ep || !nextRow ||
+            entry.session.preferred !== candidateProviders(nextRow, target.audio, target.preferred)[0] ||
+            getDownload(downloadId(target.id, target.ep, target.audio))?.status === 'done') return null;
+        next.current = null;
+        return entry;
+      },
       selectServer(p) {
         if (watch?.provider === p) return;
         resumeAt.current = player.currentTime;
@@ -575,6 +693,9 @@ function PlaybackEngine({ player, session }: { player: VideoPlayer; session: Ses
       },
       selectDownloaded() {
         if (watch?.provider === 'downloaded') return;
+        request.current++;
+        setResolving(false);
+        setFatal(null);
         failed.current.delete('downloaded');
         set({ failed: [...failed.current] });
         resumeAt.current = player.currentTime;
