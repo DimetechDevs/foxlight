@@ -1,0 +1,36 @@
+name: Build Foxlight APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - working-directory: android
+        run: bash gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2
+      - name: Verify and name test APK
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk"
+          version=$(jq -r .expo.version app.json)
+          cp "$apk" "foxlight_v$version.apk"
+          sha256sum foxlight_v*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Foxlight-Android
+          path: foxlight_v*.apk
+          if-no-files-found: error
